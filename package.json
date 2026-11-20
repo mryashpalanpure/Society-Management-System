@@ -1,0 +1,14 @@
+{
+  "name": "societyhub",
+  "private": true,
+  "description": "SocietyHub - residential society management platform (monorepo helper scripts)",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "seed": "npm --prefix backend run seed",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "test": "npm --prefix backend test && npm --prefix frontend test",
+    "test:coverage": "npm --prefix backend run test:coverage && npm --prefix frontend run test:coverage",
+    "lint": "npm --prefix backend run lint && npm --prefix frontend run lint"
+  }
+}
