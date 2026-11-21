@@ -43,6 +43,7 @@ async function registerSociety({ society, secretary }) {
   }
   const created = await societyRepo.create({
     ...society,
+    status: env.AUTO_APPROVE_SOCIETIES ? 'APPROVED' : 'PENDING',
     secretary: { name: secretary.name, email: secretary.email, mobile: secretary.mobile },
   });
   try {
