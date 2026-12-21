@@ -8,12 +8,14 @@ const {
   buildingRepo,
   flatRepo,
 } = require('../repositories');
+const { toId } = require('../repositories/tenant.repository');
 const { storeUpload, getStorage } = require('../storage');
 const audit = require('./audit.service');
 const notifications = require('./notification.service');
+const { ensureFlatPayments } = require('./collection.service');
 const { generateReceiptPdf } = require('./receipt.service');
 
-const SUBMITTABLE = ['PENDING', 'OVERDUE', 'REJECTED'];
+const SUBMITTABLE = ['PENDING', 'OVERDUE'];
 
 /** A member may only touch payments of their own flat; anything else is a 404 (no existence leak). */
 async function loadOwnPayment(ctx, id) {
@@ -24,13 +26,40 @@ async function loadOwnPayment(ctx, id) {
 }
 
 async function listMine(ctx) {
+  await ensureFlatPayments(ctx.societyId, ctx.user.buildingId, ctx.user.flatId);
   return paymentRepo.find(
     ctx.societyId,
-    { flatId: ctx.user.flatId },
+    { flatId: toId(ctx.user.flatId) },
     { sort: { dueDate: -1 }, populate: [{ path: 'collectionId', select: 'title type dueDate' }] },
   );
 }
 
+async function buildAndSaveReceipt(societyId, payment) {
+  const [collection, society, building, flat, resident] = await Promise.all([
+    collectionRepo.findById(societyId, payment.collectionId),
+    societyRepo.findById(societyId),
+    buildingRepo.findById(societyId, payment.buildingId),
+    flatRepo.findById(societyId, payment.flatId),
+    payment.userId
+      ? userRepo.findById(societyId, payment.userId, { select: 'name email mobile' })
+      : null,
+  ]);
+  const buffer = await generateReceiptPdf({
+    payment,
+    collection,
+    society,
+    building,
+    flat,
+    resident,
+  });
+  const receiptKey = await storeUpload(
+    { buffer, mimetype: 'application/pdf' },
+    { societyId, folder: 'receipts' },
+  );
+  return { buffer, receiptKey, collection };
+}
+
+/** Submits payment proof and immediately marks the payment PAID with a saved PDF receipt. */
 async function submit(ctx, id, { utr, method }, file) {
   const payment = await loadOwnPayment(ctx, id);
   if (!SUBMITTABLE.includes(payment.status)) {
@@ -40,18 +69,21 @@ async function submit(ctx, id, { utr, method }, file) {
     );
   }
   const screenshotKey = await storeUpload(file, { societyId: ctx.societyId, folder: 'payments' });
+  const now = new Date();
+  const receiptNo = `RCT-${now.getUTCFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
   let updated;
   try {
     updated = await paymentRepo.updateById(ctx.societyId, id, {
       $set: {
-        status: 'SUBMITTED',
+        status: 'PAID',
         utr,
         method,
         screenshotKey,
         userId: ctx.user.id,
-        submittedAt: new Date(),
+        submittedAt: now,
+        verifiedAt: now,
+        receiptNo,
       },
-      $unset: { rejectionReason: 1 },
     });
   } catch (err) {
     await getStorage()
@@ -62,53 +94,37 @@ async function submit(ctx, id, { utr, method }, file) {
     throw err;
   }
 
-  const [collection, secretaries] = await Promise.all([
-    collectionRepo.findById(ctx.societyId, payment.collectionId),
+  let collection;
+  try {
+    const saved = await buildAndSaveReceipt(ctx.societyId, updated);
+    collection = saved.collection;
+    updated =
+      (await paymentRepo.updateById(ctx.societyId, id, {
+        $set: { receiptKey: saved.receiptKey },
+      })) || updated;
+  } catch {
+    collection = await collectionRepo.findById(ctx.societyId, payment.collectionId);
+  }
+
+  await audit.record(ctx, 'PAYMENT_PAID', 'Payment', payment._id, {
+    amount: payment.amount,
+    receiptNo,
+  });
+
+  const [secretaries, payer] = await Promise.all([
     notifications.secretariesOf(ctx.societyId),
+    userRepo.findById(ctx.societyId, ctx.user.id, { select: 'name email' }),
   ]);
   await notifications.fanOut(ctx.societyId, secretaries, {
-    title: 'Payment awaiting verification',
-    body: `${ctx.user.name} submitted Rs. ${payment.amount} for ${collection?.title}`,
+    title: 'Payment received',
+    body: `${ctx.user.name} paid Rs. ${payment.amount} for ${collection?.title} (${receiptNo}).`,
     type: 'PAYMENT',
     refId: payment._id,
   });
-  return updated;
-}
-
-/** Secretary decision. Only SUBMITTED payments can be verified. */
-async function verify(ctx, id, { decision, reason }) {
-  const payment = await paymentRepo.findByIdOrFail(ctx.societyId, id, 'Payment');
-  if (payment.status !== 'SUBMITTED') {
-    throw AppError.conflict('Only submitted payments can be verified', 'INVALID_STATE');
-  }
-  const approved = decision === 'APPROVED';
-  const base = { verifiedBy: ctx.user.id, verifiedAt: new Date() };
-  const update = approved
-    ? {
-        $set: {
-          ...base,
-          status: 'PAID',
-          receiptNo: `RCT-${new Date().getUTCFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
-        },
-        $unset: { rejectionReason: 1 },
-      }
-    : { $set: { ...base, status: 'REJECTED', rejectionReason: reason } };
-  const updated = await paymentRepo.updateById(ctx.societyId, id, update);
-
-  await audit.record(
-    ctx,
-    approved ? 'PAYMENT_APPROVED' : 'PAYMENT_REJECTED',
-    'Payment',
-    payment._id,
-    { reason, amount: payment.amount },
-  );
-  const payer =
-    payment.userId &&
-    (await userRepo.findById(ctx.societyId, payment.userId, { select: 'name email' }));
   if (payer) {
     await notifications.fanOut(ctx.societyId, [payer], {
-      title: approved ? 'Payment approved' : 'Payment rejected',
-      body: approved ? `Receipt ${updated.receiptNo} is ready.` : `Reason: ${reason}`,
+      title: 'Payment successful',
+      body: `Receipt ${receiptNo} for ${collection?.title} is ready to download.`,
       type: 'PAYMENT',
       refId: payment._id,
     });
@@ -124,22 +140,18 @@ async function receipt(ctx, id) {
   if (payment.status !== 'PAID')
     throw AppError.conflict('Receipt is available only for paid payments', 'INVALID_STATE');
 
-  const [collection, society, building, flat, resident] = await Promise.all([
-    collectionRepo.findById(ctx.societyId, payment.collectionId),
-    societyRepo.findById(ctx.societyId),
-    buildingRepo.findById(ctx.societyId, payment.buildingId),
-    flatRepo.findById(ctx.societyId, payment.flatId),
-    payment.userId ? userRepo.findById(ctx.societyId, payment.userId, { select: 'name' }) : null,
-  ]);
-  const buffer = await generateReceiptPdf({
-    payment,
-    collection,
-    society,
-    building,
-    flat,
-    resident,
-  });
-  return { buffer, filename: `${payment.receiptNo}.pdf` };
+  const filename = `${payment.receiptNo || 'receipt'}.pdf`;
+  if (payment.receiptKey) {
+    try {
+      const download = await getStorage().getDownload(payment.receiptKey);
+      return { ...download, filename };
+    } catch {
+      /* regenerate if the stored file is missing */
+    }
+  }
+  const { buffer, receiptKey } = await buildAndSaveReceipt(ctx.societyId, payment);
+  await paymentRepo.updateById(ctx.societyId, id, { $set: { receiptKey } });
+  return { buffer, filename };
 }
 
-module.exports = { listMine, submit, verify, receipt };
+module.exports = { listMine, submit, receipt };

@@ -26,7 +26,7 @@ describe('markOverdue', () => {
     ); // late + PENDING
     await Payment.updateOne(
       { _id: docs[1]._id, societyId: s.society._id },
-      { dueDate: new Date(now - DAY), status: 'SUBMITTED' },
+      { dueDate: new Date(now - DAY), status: 'OVERDUE' },
     );
     await Payment.updateOne(
       { _id: docs[2]._id, societyId: s.society._id },
@@ -36,7 +36,7 @@ describe('markOverdue', () => {
     const statuses = (await Payment.find({ societyId: s.society._id }).sort({ _id: 1 })).map(
       (p) => p.status,
     );
-    expect(statuses).toEqual(['OVERDUE', 'SUBMITTED', 'PAID', 'PENDING']);
+    expect(statuses).toEqual(['OVERDUE', 'OVERDUE', 'PAID', 'PENDING']);
   });
 
   it('is idempotent', async () => {
@@ -90,7 +90,7 @@ describe('reminders', () => {
     expect(await reminder.sendReminders(s.society._id, new Date(t0.getTime() + 3.1 * DAY))).toBe(2);
   });
 
-  it('skips paid / submitted payments and inactive residents', async () => {
+  it('skips paid payments and inactive residents', async () => {
     const { s, m1 } = await scenario();
     await setDue(s, new Date(Date.now() - DAY));
     await Payment.updateMany({ societyId: s.society._id, flatId: m1.flat._id }, { status: 'PAID' });
@@ -101,19 +101,12 @@ describe('reminders', () => {
     ).toBe(true);
     expect(await reminder.sendReminders(s.society._id, new Date())).toBe(1); // only the other resident
   });
-
-  it('REJECTED payments past due are chased too', async () => {
-    const { s } = await scenario();
-    await setDue(s, new Date(Date.now() - DAY), { status: 'REJECTED' });
-    expect((await reminder.findReminderTargets(s.society._id, new Date())).length).toBe(4);
-  });
 });
 
 describe('runDailySweep', () => {
-  it('processes every approved society separately and skips unapproved ones', async () => {
+  it('processes every registered society separately', async () => {
     const one = await scenario();
     const two = await scenario();
-    const pending = await makeSociety({ status: 'PENDING' });
     await setDue(one.s, new Date(Date.now() - DAY));
     await setDue(two.s, new Date(Date.now() - DAY));
     const summary = await reminder.runDailySweep(new Date());
@@ -121,7 +114,6 @@ describe('runDailySweep', () => {
     expect(await Payment.countDocuments({ societyId: one.s.society._id, status: 'OVERDUE' })).toBe(
       4,
     );
-    expect(await Notification.countDocuments({ societyId: pending.society._id })).toBe(0);
   });
 
   it('isolates a failure in one society from the others', async () => {

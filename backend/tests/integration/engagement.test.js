@@ -1,7 +1,7 @@
 const { api, auth, makeSociety, makeMember } = require('../helpers/factories');
 const { sendMail } = require('../../src/utils/mailer');
 const { sendPush } = require('../../src/utils/push');
-const { Notification, PushSubscription, Poll } = require('../../src/models');
+const { Notification, PushSubscription } = require('../../src/models');
 
 const sub = (n = 1) => ({
   endpoint: `https://push.example.com/send/${n}`,
@@ -130,6 +130,91 @@ describe('announcements and notification fan-out', () => {
     expect(res.body.meta).toMatchObject({ total: 3, totalPages: 2 });
     expect(res.body.data[0].title).toBe('Notice 2');
   });
+
+  it('newly registered residents see notices published before their registration, including missing buildingIds', async () => {
+    const s = await makeSociety();
+    const otherSociety = await makeSociety({ name: 'Other CHS' });
+    await post(s, { title: 'Earlier Notice', body: 'Posted before signup' });
+    await post(otherSociety, { title: 'Other Society Notice', body: 'Private' });
+    const { Announcement } = require('../../src/models');
+    await Announcement.collection.insertOne({
+      societyId: s.society._id,
+      title: 'Legacy Notice',
+      body: 'No buildingIds field',
+      kind: 'NOTICE',
+      createdBy: s.secretary._id,
+      createdAt: new Date(Date.now() - 86400000),
+      updatedAt: new Date(Date.now() - 86400000),
+    });
+
+    const late = await makeMember(s, { building: 'A1', flatIndex: 0 });
+    const res = await api().get('/api/v1/announcements').set(auth(late.token));
+    expect(res.status).toBe(200);
+    expect(res.body.data.map((x) => x.title).sort()).toEqual(['Earlier Notice', 'Legacy Notice']);
+  });
+
+  it('newly registered resident in a new building sees notices posted to all then-existing buildings', async () => {
+    const s = await makeSociety();
+    const { Announcement, Building } = require('../../src/models');
+    const allExisting = [s.buildings.A1._id, s.buildings.A2._id];
+    const past = new Date(Date.now() - 86400000);
+    await Building.collection.updateMany(
+      { societyId: s.society._id },
+      { $set: { createdAt: new Date(past.getTime() - 60000) } },
+    );
+
+    // 1) New announcement posted with all currently existing buildings selected -> normalized to []
+    const created = await post(s, {
+      title: 'All Checked Notice',
+      body: 'Secretary ticked every building',
+      buildingIds: allExisting.map(String),
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.buildingIds).toEqual([]);
+
+    // 2) Legacy announcement stored with explicit [A1, A2] before building D existed
+    await Announcement.collection.insertOne({
+      societyId: s.society._id,
+      title: 'Legacy All-Buildings Notice',
+      body: 'Stored with explicit A1 and A2',
+      kind: 'EVENT',
+      buildingIds: allExisting,
+      createdBy: s.secretary._id,
+      createdAt: past,
+      updatedAt: past,
+    });
+
+    // 3) Genuine single-building notice (only A1 out of A1+A2)
+    await Announcement.collection.insertOne({
+      societyId: s.society._id,
+      title: 'Only A1 Notice',
+      body: 'Strictly for A1',
+      kind: 'NOTICE',
+      buildingIds: [s.buildings.A1._id],
+      createdBy: s.secretary._id,
+      createdAt: past,
+      updatedAt: past,
+    });
+
+    // Register a brand-new resident in a brand-new building D
+    const { residentPayload, PASSWORD } = require('../helpers/factories');
+    const reg = await api()
+      .post('/api/v1/auth/register')
+      .send(residentPayload(s, { buildingName: 'D', flatNumber: '201' }));
+    expect(reg.status).toBe(201);
+    const login = await api()
+      .post('/api/v1/auth/login')
+      .send({ login: reg.body.data.email, password: PASSWORD });
+    const dToken = login.body.data.accessToken;
+
+    const list = await api().get('/api/v1/announcements').set(auth(dToken));
+    expect(list.status).toBe(200);
+    expect(list.body.data.map((x) => x.title).sort()).toEqual([
+      'All Checked Notice',
+      'Legacy All-Buildings Notice',
+    ]);
+    expect(list.body.meta.total).toBe(2);
+  });
 });
 
 describe('notifications inbox + push subscription', () => {
@@ -221,15 +306,19 @@ describe('complaints', () => {
     expect((await raise(m, { title: 'x' })).status).toBe(400);
   });
 
-  it('members only see their own complaints; secretary sees all and can filter', async () => {
+  it('all members and the secretary see all complaints in their society; secretary can filter', async () => {
     const s = await makeSociety();
     const a = await makeMember(s, { flatIndex: 0 });
     const b = await makeMember(s, { flatIndex: 1 });
     await raise(a, { title: 'Complaint from A' });
     const second = await raise(b, { title: 'Complaint from B' });
-    expect(
-      (await api().get('/api/v1/complaints').set(auth(a.token))).body.data.map((c) => c.title),
-    ).toEqual(['Complaint from A']);
+    const seenByA = await api().get('/api/v1/complaints').set(auth(a.token));
+    expect(seenByA.body.data.map((c) => c.title).sort()).toEqual([
+      'Complaint from A',
+      'Complaint from B',
+    ]);
+    expect(seenByA.body.data[0].userName).toBeTruthy();
+    expect(seenByA.body.data[0].userRole).toBe('MEMBER');
     const all = await api().get('/api/v1/complaints').set(auth(s.token));
     expect(all.body.data).toHaveLength(2);
     expect(all.body.data[0].userId.name).toBeTruthy();
@@ -270,7 +359,7 @@ describe('complaints', () => {
     ).toBeGreaterThanOrEqual(5);
   });
 
-  it('allows comments from the owner and the secretary, not from other members or on closed tickets', async () => {
+  it('allows comments from any member and the secretary in the same society, not on closed tickets', async () => {
     const s = await makeSociety();
     const a = await makeMember(s, { flatIndex: 0 });
     const b = await makeMember(s, { flatIndex: 1 });
@@ -283,9 +372,22 @@ describe('complaints', () => {
     expect(byOwner.body.data.comments[0]).toMatchObject({
       text: 'Any update?',
       userName: a.user.name,
+      userRole: 'MEMBER',
     });
-    expect((await comment(s.token, 'Plumber is coming')).body.data.comments).toHaveLength(2);
-    expect((await comment(b.token)).status).toBe(404);
+    const bySecretary = await comment(s.token, 'Plumber is coming');
+    expect(bySecretary.body.data.comments).toHaveLength(2);
+    expect(bySecretary.body.data.comments[1]).toMatchObject({
+      text: 'Plumber is coming',
+      userName: s.secretary.name,
+      userRole: 'SECRETARY',
+    });
+    const byNeighbour = await comment(b.token, 'We see it too');
+    expect(byNeighbour.status).toBe(200);
+    expect(byNeighbour.body.data.comments[2]).toMatchObject({
+      text: 'We see it too',
+      userName: b.user.name,
+      userRole: 'MEMBER',
+    });
     expect((await comment(a.token, '')).status).toBe(400);
     expect(
       await Notification.countDocuments({
@@ -293,113 +395,12 @@ describe('complaints', () => {
         userId: a.user._id,
         title: 'New comment on a complaint',
       }),
-    ).toBe(1);
+    ).toBe(2);
 
     await api()
       .patch(`/api/v1/complaints/${id}/status`)
       .set(auth(s.token))
       .send({ status: 'CLOSED' });
     expect((await comment(a.token)).status).toBe(409);
-  });
-});
-
-describe('polls', () => {
-  const create = (s, body = {}) =>
-    api()
-      .post('/api/v1/polls')
-      .set(auth(s.token))
-      .send({
-        question: 'Paint colour for the lobby?',
-        options: ['White', 'Beige', 'Grey'],
-        closesAt: new Date(Date.now() + 86400000).toISOString(),
-        ...body,
-      });
-  const vote = (token, pollId, optionId) =>
-    api().post(`/api/v1/polls/${pollId}/vote`).set(auth(token)).send({ optionId });
-
-  it('secretary creates, residents vote once, results aggregate', async () => {
-    const s = await makeSociety();
-    const a = await makeMember(s, { flatIndex: 0 });
-    const b = await makeMember(s, { flatIndex: 1 });
-    const created = await create(s);
-    expect(created.status).toBe(201);
-    expect(created.body.data.totalVotes).toBe(0);
-    const poll = created.body.data;
-    expect(await Notification.countDocuments({ societyId: s.society._id, type: 'POLL' })).toBe(2);
-
-    const first = await vote(a.token, poll._id, poll.options[0]._id);
-    expect(first.status).toBe(200);
-    expect(first.body.data.myVote).toBe(poll.options[0]._id);
-    expect(first.body.data.totalVotes).toBe(1);
-    const dup = await vote(a.token, poll._id, poll.options[1]._id);
-    expect(dup.status).toBe(409);
-    expect(dup.body.error.code).toBe('ALREADY_VOTED');
-    await vote(b.token, poll._id, poll.options[0]._id);
-    await vote(s.token, poll._id, poll.options[2]._id);
-
-    const list = await api().get('/api/v1/polls').set(auth(a.token));
-    expect(list.body.data[0].options.map((o) => o.votes)).toEqual([2, 0, 1]);
-    expect(list.body.data[0]).toMatchObject({
-      totalVotes: 3,
-      closed: false,
-      myVote: poll.options[0]._id,
-    });
-    expect((await api().get('/api/v1/polls').set(auth(b.token))).body.data[0].myVote).toBe(
-      poll.options[0]._id,
-    );
-  });
-
-  it('validates polls and restricts creation', async () => {
-    const s = await makeSociety();
-    const m = await makeMember(s);
-    expect((await create(s, { options: ['only one'] })).status).toBe(400);
-    expect((await create(s, { options: Array(7).fill('x') })).status).toBe(400);
-    expect((await create(s, { closesAt: new Date(Date.now() - 1000).toISOString() })).status).toBe(
-      400,
-    );
-    expect((await create(s, { buildingIds: ['64b000000000000000000009'] })).status).toBe(400);
-    expect(
-      (
-        await api()
-          .post('/api/v1/polls')
-          .set(auth(m.token))
-          .send({ question: 'Can I?', options: ['a', 'b'], closesAt: '2030-01-01' })
-      ).status,
-    ).toBe(403);
-  });
-
-  it('rejects invalid options and closed polls', async () => {
-    const s = await makeSociety();
-    const a = await makeMember(s);
-    const poll = (await create(s)).body.data;
-    expect((await vote(a.token, poll._id, '64b000000000000000000009')).status).toBe(400);
-    expect((await vote(a.token, poll._id, 'nope')).status).toBe(400);
-    expect((await vote(a.token, '64b000000000000000000009', poll.options[0]._id)).status).toBe(404);
-    await Poll.updateOne(
-      { _id: poll._id, societyId: s.society._id },
-      { closesAt: new Date(Date.now() - 1000) },
-    );
-    const closed = await vote(a.token, poll._id, poll.options[0]._id);
-    expect(closed.status).toBe(409);
-    expect(closed.body.error.code).toBe('POLL_CLOSED');
-    expect((await api().get('/api/v1/polls').set(auth(a.token))).body.data[0].closed).toBe(true);
-  });
-
-  it('building-targeted polls are invisible and closed to other buildings', async () => {
-    const s = await makeSociety();
-    const a1 = await makeMember(s, { building: 'A1' });
-    const a2 = await makeMember(s, { building: 'A2' });
-    const poll = (await create(s, { buildingIds: [String(s.buildings.A1._id)] })).body.data;
-    expect((await api().get('/api/v1/polls').set(auth(a1.token))).body.data).toHaveLength(1);
-    expect((await api().get('/api/v1/polls').set(auth(a2.token))).body.data).toHaveLength(0);
-    expect((await vote(a2.token, poll._id, poll.options[0]._id)).status).toBe(403);
-    expect((await vote(a1.token, poll._id, poll.options[0]._id)).status).toBe(200);
-    expect(
-      await Notification.countDocuments({
-        societyId: s.society._id,
-        userId: a2.user._id,
-        type: 'POLL',
-      }),
-    ).toBe(0);
   });
 });

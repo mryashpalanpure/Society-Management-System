@@ -1,11 +1,12 @@
-const { announcementRepo } = require('../repositories');
+const { announcementRepo, buildingRepo } = require('../repositories');
+const { toId } = require('../repositories/tenant.repository');
 const { parsePagination, pageMeta } = require('../utils/pagination');
 const audit = require('./audit.service');
 const notifications = require('./notification.service');
-const { assertBuildings } = require('./building.service');
+const { normalizeWholeSocietyBuildingIds, appliesToBuilding } = require('./building.service');
 
 async function create(ctx, body) {
-  const buildingIds = await assertBuildings(ctx.societyId, body.buildingIds);
+  const buildingIds = await normalizeWholeSocietyBuildingIds(ctx.societyId, body.buildingIds);
   const announcement = await announcementRepo.create(ctx.societyId, {
     ...body,
     buildingIds,
@@ -29,10 +30,33 @@ async function create(ctx, body) {
 
 async function list(ctx, query) {
   const { page, limit, skip } = parsePagination(query);
-  const filter =
-    ctx.user.role === 'MEMBER'
-      ? { $or: [{ buildingIds: { $size: 0 } }, { buildingIds: ctx.user.buildingId }] }
-      : {};
+  let filter = {};
+  if (ctx.user.role === 'MEMBER') {
+    const or = [
+      { buildingIds: { $exists: false } },
+      { buildingIds: null },
+      { buildingIds: { $size: 0 } },
+    ];
+    if (ctx.user.buildingId) {
+      const targetId = toId(ctx.user.buildingId);
+      or.push({ buildingIds: targetId });
+      // Include legacy docs created when all then-existing buildings were checked before this building existed.
+      const [buildings, targeted] = await Promise.all([
+        buildingRepo.find(ctx.societyId, {}, { select: 'createdAt' }),
+        announcementRepo.find(
+          ctx.societyId,
+          { 'buildingIds.0': { $exists: true }, buildingIds: { $ne: targetId } },
+          { select: 'buildingIds createdAt' },
+        ),
+      ]);
+      const targetBuilding = buildings.find((b) => String(b._id) === String(ctx.user.buildingId));
+      const retroactiveIds = targeted
+        .filter((doc) => appliesToBuilding(doc, buildings, targetBuilding))
+        .map((doc) => doc._id);
+      if (retroactiveIds.length) or.push({ _id: { $in: retroactiveIds } });
+    }
+    filter = { $or: or };
+  }
   const [items, total] = await Promise.all([
     announcementRepo.find(ctx.societyId, filter, {
       sort: { createdAt: -1 },

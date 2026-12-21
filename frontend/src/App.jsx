@@ -9,7 +9,6 @@ import RegisterResidentPage from './features/auth/RegisterResidentPage';
 import SocietiesPage from './features/admin/SocietiesPage';
 import DashboardPage from './features/secretary/DashboardPage';
 import MembersPage from './features/secretary/MembersPage';
-import BuildingsPage from './features/secretary/BuildingsPage';
 import CollectionsPage from './features/secretary/CollectionsPage';
 import CollectionDetailPage from './features/secretary/CollectionDetailPage';
 import DefaultersPage from './features/secretary/DefaultersPage';
@@ -20,7 +19,6 @@ import MyPaymentsPage from './features/member/MyPaymentsPage';
 import ProfilePage from './features/member/ProfilePage';
 import AnnouncementsPage from './features/shared/AnnouncementsPage';
 import ComplaintsPage from './features/shared/ComplaintsPage';
-import PollsPage from './features/shared/PollsPage';
 import ReportPage from './features/shared/ReportPage';
 import DirectoryPage from './features/shared/DirectoryPage';
 import EmergencyPage from './features/shared/EmergencyPage';
@@ -50,7 +48,6 @@ export default function App() {
           <Route element={<ProtectedRoute roles={['SECRETARY']} />}>
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/members" element={<MembersPage />} />
-            <Route path="/buildings" element={<BuildingsPage />} />
             <Route path="/collections" element={<CollectionsPage />} />
             <Route path="/collections/:id" element={<CollectionDetailPage />} />
             <Route path="/defaulters" element={<DefaultersPage />} />
@@ -67,7 +64,6 @@ export default function App() {
           <Route element={<ProtectedRoute roles={['SECRETARY', 'MEMBER']} />}>
             <Route path="/announcements" element={<AnnouncementsPage />} />
             <Route path="/complaints" element={<ComplaintsPage />} />
-            <Route path="/polls" element={<PollsPage />} />
             <Route path="/report" element={<ReportPage />} />
             <Route path="/directory" element={<DirectoryPage />} />
             <Route path="/emergency" element={<EmergencyPage />} />

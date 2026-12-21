@@ -16,6 +16,14 @@ import {
   Textarea,
 } from '../../components/ui';
 
+const ROLE_LABELS = {
+  SECRETARY: 'Secretary',
+  MEMBER: 'Flat Owner',
+};
+const formatAuthor = (name, role) =>
+  role && ROLE_LABELS[role] ? `${ROLE_LABELS[role]} ${name}` : name;
+const commentAuthor = (c) => formatAuthor(c.userName, c.userRole);
+
 const CATEGORIES = ['WATER', 'ELECTRICITY', 'LIFT', 'SECURITY', 'CLEANING', 'OTHER'];
 export const NEXT_STATUS = {
   OPEN: ['IN_PROGRESS', 'CLOSED'],
@@ -93,7 +101,11 @@ function ComplaintCard({ complaint, isSecretary }) {
         <div>
           <h3 className="text-lg font-bold">{complaint.title}</h3>
           <p className="text-sm text-ink-500">
-            {labelize(complaint.category)} · {complaint.userId?.name}{' '}
+            {labelize(complaint.category)} ·{' '}
+            {formatAuthor(
+              complaint.userName || complaint.userId?.name,
+              complaint.userRole || complaint.userId?.role,
+            )}{' '}
             {complaint.buildingId?.name ? `(${complaint.buildingId.name})` : ''} ·{' '}
             {formatDateTime(complaint.createdAt)}
           </p>
@@ -105,7 +117,7 @@ function ComplaintCard({ complaint, isSecretary }) {
         <ul className="mt-3 space-y-2 border-l-2 border-brand-200 pl-3 text-sm">
           {complaint.comments.map((c, i) => (
             <li key={i}>
-              <strong>{c.userName}:</strong> {c.text}
+              <strong>{commentAuthor(c)}:</strong> {c.text}
             </li>
           ))}
         </ul>
@@ -155,7 +167,7 @@ export default function ComplaintsPage() {
         subtitle={
           role === 'SECRETARY'
             ? 'Track and resolve resident complaints.'
-            : 'Report a problem and follow its progress.'
+            : 'View, discuss and report society complaints.'
         }
       />
       {role === 'MEMBER' && <NewComplaint />}

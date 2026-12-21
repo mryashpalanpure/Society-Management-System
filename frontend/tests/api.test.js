@@ -29,8 +29,16 @@ describe('tokenStore', () => {
     expect(tokenStore.get()).toEqual({ accessToken: 'a', refreshToken: 'r' });
     tokenStore.clear();
     expect(tokenStore.get()).toBeNull();
-    localStorage.setItem('societyhub.auth', '{broken');
+    localStorage.removeItem('societyhub.auth');
+    sessionStorage.setItem('societyhub.auth', '{broken');
     expect(tokenStore.get()).toBeNull();
+  });
+
+  it('uses sessionStorage so separate tabs do not overwrite each other', () => {
+    tokenStore.set({ accessToken: 'tab-token', refreshToken: 'tab-refresh' });
+    expect(sessionStorage.getItem('societyhub.auth')).toContain('tab-token');
+    expect(localStorage.getItem('societyhub.auth')).toBeNull();
+    tokenStore.clear();
   });
 });
 

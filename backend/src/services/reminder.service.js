@@ -18,7 +18,7 @@ async function findReminderTargets(societyId, now) {
   const dueBefore = addDays(now, env.DUE_SOON_DAYS);
   const remindedBefore = addDays(now, -env.REMINDER_INTERVAL_DAYS);
   return paymentRepo.find(societyId, {
-    status: { $in: ['PENDING', 'OVERDUE', 'REJECTED'] },
+    status: { $in: ['PENDING', 'OVERDUE'] },
     dueDate: { $lte: dueBefore },
     $or: [{ lastRemindedAt: null }, { lastRemindedAt: { $lte: remindedBefore } }],
   });
@@ -66,7 +66,7 @@ async function sendReminders(societyId, now) {
 
 /** Daily job body: runs per society so every query stays tenant-scoped. */
 async function runDailySweep(now = new Date()) {
-  const societies = await societyRepo.find({ status: 'APPROVED' });
+  const societies = await societyRepo.find({});
   const summary = { societies: societies.length, markedOverdue: 0, remindersSent: 0, failed: 0 };
   for (const society of societies) {
     try {

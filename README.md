@@ -46,11 +46,11 @@ All 15 seeded residents use `Resident@123` (`firstname.lastname@example.com`); t
 
 **Things to try (the core flow)**
 1. Sign in as *secretary* -> *Residents* -> approve a pending resident.
-2. *Collections* -> create a collection, then open it: each flat has its own PENDING / SUBMITTED / PAID / REJECTED / OVERDUE status.
-3. Sign in as a *resident* -> *My payments* -> **Pay now**: see the bank details + UPI QR, enter a UTR, upload a screenshot.
-4. Back as secretary -> open the collection -> **Review** -> approve (receipt PDF is now available) or reject with a reason.
+2. *Collections* -> create a collection, then open it: each flat has its own PENDING / PAID / OVERDUE status.
+3. Sign in as a *resident* -> *My payments* -> **Pay now**: see the bank details + UPI QR, enter a UTR, upload a screenshot, and click **Pay & get receipt**.
+4. The payment is immediately marked **Paid** with a generated receipt PDF ready to download for both the resident and secretary (no manual verification needed).
 5. *Notice board*: post a notice for one building; only those residents get the in-app / email / push alert. Check the backend console: in development emails and OTP SMS are printed, not sent.
-6. Register a brand-new society at `/register-society` and approve it as the platform admin.
+6. Register a brand-new society at `/register-society` — it is registered immediately and appears in the societies list right away.
 
 **Optional integrations (all off by default)**
 
@@ -124,7 +124,7 @@ societyhub/
 
 **Layers (backend)**: `routes -> controllers -> services -> repositories -> models`. Controllers contain no business logic; services never see `req` (they receive a `ctx = { societyId, user }`); only repositories import models.
 
-**Roles (RBAC)**: `PLATFORM_ADMIN` (approves societies), `SECRETARY` (runs one society), `MEMBER` (resident). `authorize(...roles)` guards each route; `requireTenant` additionally requires the caller's society to be `APPROVED`.
+**Roles (RBAC)**: `PLATFORM_ADMIN` (views registered societies), `SECRETARY` (runs one society), `MEMBER` (resident). `authorize(...roles)` guards each route; `requireTenant` additionally verifies the caller's society exists.
 
 **Multi-tenancy (three layers)**
 1. `authenticate` rebuilds the user from the database on **every request** - the tenant (`societyId`), role and status never come from the request body, query string or token claims (a test forges a token claiming another society and proves nothing leaks).
@@ -134,15 +134,15 @@ societyhub/
 
 **Auth**: bcrypt (via `bcryptjs`), 15-minute access JWT, 7-day refresh JWT with **rotation**: every refresh burns the old token; replaying a burnt token revokes the user's entire token family. Login responses are identical for "unknown user" and "wrong password" (and equalise timing). Password policy enforced on both sides.
 
-**Collections & payments**: creating a collection inserts one `payments` row per applicable flat. A resident submits UTR + screenshot (`PENDING/OVERDUE/REJECTED -> SUBMITTED`); the secretary verifies (`SUBMITTED -> PAID | REJECTED` with reason). UTRs are unique per society (duplicate / double-submit guard). Approval issues a receipt number and a PDFKit receipt. `OVERDUE` is set by the daily cron.
+**Collections & payments**: creating a collection inserts one `payments` row per applicable flat. A resident submits UTR + screenshot (`PENDING/OVERDUE -> PAID`), which immediately marks the payment paid, issues a receipt number, and generates + saves a PDFKit receipt ready for download. UTRs are unique per society (duplicate / double-submit guard). `OVERDUE` is set by the daily cron.
 
 **Notifications fan-out**: one function (`notification.service.fanOut`) writes the in-app rows, then sends email and web-push per recipient with `allSettled` semantics (one bad address never blocks the rest). Expired push subscriptions (HTTP 404/410) are deleted automatically.
 
-**Cron** (`CRON_SCHEDULE`, default 09:00 daily): per approved society, mark PENDING-past-due as OVERDUE, then remind flats that are overdue or due within `DUE_SOON_DAYS`, at most once every `REMINDER_INTERVAL_DAYS` (`lastRemindedAt`). A failure in one society does not stop the others. The logic lives in `reminder.service.js`, so it is unit-tested without a scheduler.
+**Cron** (`CRON_SCHEDULE`, default 09:00 daily): per registered society, mark PENDING-past-due as OVERDUE, then remind flats that are overdue or due within `DUE_SOON_DAYS`, at most once every `REMINDER_INTERVAL_DAYS` (`lastRemindedAt`). A failure in one society does not stop the others. The logic lives in `reminder.service.js`, so it is unit-tested without a scheduler.
 
 **Uploads**: size limit, mimetype whitelist **and** magic-number sniffing (a text file renamed `.png` is rejected), random server-side file names, and a storage interface (`save / getDownload / remove`) with a local-disk and an S3-compatible driver chosen by `STORAGE_DRIVER`.
 
-**Money report**: monthly income = payments **verified** that month; expenses by `spentOn`; opening balance = everything before the month; so the report is a true running ledger.
+**Money report**: monthly income = payments **paid** that month; expenses by `spentOn`; opening balance = everything before the month; so the report is a true running ledger.
 
 ---
 
@@ -152,11 +152,11 @@ societyhub/
 |---|---|
 | Auth | `POST /auth/register-society`, `/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `GET /auth/me`, `POST /auth/otp/send`, `/auth/otp/verify` |
 | Public | `GET /public/societies`, `/public/societies/:id/buildings`, `.../buildings/:id/flats` |
-| Admin | `GET /admin/societies`, `PATCH /admin/societies/:id/status` |
+| Admin | `GET /admin/societies` |
 | Society | `GET /society`, `PUT /society/bank-details` (multipart QR), `/buildings`, `/buildings/:id/flats` |
 | Residents | `GET /members` (full for secretary, limited for members), `PATCH /members/:id/review`, `PATCH /members/me`, `/emergency` |
-| Money | `/collections` (+ `/defaulters`, `/:id/payments`, `/:id/export` CSV), `/payments/mine`, `/payments/:id/submit`, `/verify`, `/receipt` (PDF), `/expenses`, `/reports/monthly` |
-| Engagement | `/announcements`, `/notifications` (+ push subscribe), `/complaints`, `/polls`, `/audit-logs`, `/files/*` |
+| Money | `/collections` (+ `/defaulters`, `/:id/payments`, `/:id/export` CSV), `/payments/mine`, `/payments/:id/submit` (marks PAID + saves receipt), `/payments/:id/receipt` (PDF), `/expenses`, `/reports/monthly` |
+| Engagement | `/announcements`, `/notifications` (+ push subscribe), `/complaints`, `/audit-logs`, `/files/*` |
 
 Every response uses one envelope: `{ success: true, data, meta? }` or `{ success: false, error: { code, message, details? } }`.
 
@@ -176,7 +176,7 @@ helmet (CSP, HSTS, nosniff) - strict CORS allow-list - global + stricter auth ra
 | Frontend | Vitest + React Testing Library | **156 tests, 7 files** - lines 99.8 %, branches 95.8 % (same thresholds) |
 | Lint | ESLint + `eslint-plugin-security` + `eslint-plugin-sonarjs` + Prettier | 0 errors (backend and frontend) |
 
-What the backend tests cover: every route group (auth incl. refresh rotation/reuse and OTP, society approval, buildings/flats, member approval and limited directory, collections, the full payment verification flow, receipts, CSV, defaulters, expenses, monthly report, announcements, notification fan-out with mocked email/push, complaints status flow, polls), **role-based access**, a dedicated **multi-tenant isolation** suite (ID guessing, forged tokens, client-supplied `societyId`, file access, list endpoints), the **cron logic** (overdue, reminder intervals, per-society failure isolation), and negative / boundary / validation cases (mobile numbers, UTR length 7/8/30/31, amounts, ages, file size/type/content, NoSQL operator payloads, oversized/malformed bodies, CORS, rate limiting).
+What the backend tests cover: every route group (auth incl. refresh rotation/reuse and OTP, society registration, buildings/flats, member directory, collections, instant payment submission and receipts, CSV, defaulters, expenses, monthly report, announcements, notification fan-out with mocked email/push, complaints status flow), **role-based access**, a dedicated **multi-tenant isolation** suite (ID guessing, forged tokens, client-supplied `societyId`, file access, list endpoints), the **cron logic** (overdue, reminder intervals, per-society failure isolation), and negative / boundary / validation cases (mobile numbers, UTR length 7/8/30/31, amounts, ages, file size/type/content, NoSQL operator payloads, oversized/malformed bodies, CORS, rate limiting).
 Frontend tests cover the family form (mobile + emergency-contact validation), login and registration flows, OTP, protected routes by role, session refresh, and each secretary / member screen's key flow.
 
 SonarQube: `backend/sonar-project.properties`, `frontend/sonar-project.properties`, and the recommended Quality Gate in [`docs/SONARQUBE.md`](docs/SONARQUBE.md). Schema and index design: [`docs/DATABASE.md`](docs/DATABASE.md).
@@ -189,11 +189,11 @@ SonarQube: `backend/sonar-project.properties`, `frontend/sonar-project.propertie
 
 ## 8. Interview notes, phase by phase
 
-**Phase 1 - Architecture & schema.** *Why 3-tier with layers?* Controllers only translate HTTP, services hold rules, repositories hold queries - each layer is testable alone. *Why separate `payments` rows per flat?* The per-flat PENDING/PAID status **is** the data; it makes defaulter lists, stats and CSV simple queries. *Embed vs reference* - see `docs/DATABASE.md` (family embedded because it is always read with the resident and bounded; votes referenced because they are unbounded and need a unique index).
+**Phase 1 - Architecture & schema.** *Why 3-tier with layers?* Controllers only translate HTTP, services hold rules, repositories hold queries - each layer is testable alone. *Why separate `payments` rows per flat?* The per-flat PENDING/PAID status **is** the data; it makes defaulter lists, stats and CSV simple queries. *Embed vs reference* - see `docs/DATABASE.md` (family embedded because it is always read with the resident and bounded; notifications referenced because they are high-volume and queried per user).
 
 **Phase 2 - Models, validators, auth & tenant middleware.** Explain the three tenancy layers (section 4) and why `societyId` is merged *last*. Explain the partial unique index "one live resident per flat" and the partial unique index on `(societyId, utr)`. Zod validates *and strips*; the same schemas drive error messages.
 
-**Phase 3 - Services & controllers.** Walk through `payment.service.verify`: state machine guard (409 on invalid transitions), audit entry, receipt number, notification. Show that members get a 404 (not 403) for other flats' payments - no existence leak.
+**Phase 3 - Services & controllers.** Walk through `payment.service.submit`: state machine guard (409 on invalid transitions), immediate `PAID` update, receipt number + saved PDF generation, audit entry, and notifications. Show that members get a 404 (not 403) for other flats' payments - no existence leak.
 
 **Phase 4 - Notifications, cron, PDF, uploads.** `fanOut` + `allSettled`; reminder throttling with `lastRemindedAt`; magic-number sniffing vs trusting mimetypes; storage interface so local dev and S3 prod run the same code.
 
@@ -213,6 +213,6 @@ SonarQube: `backend/sonar-project.properties`, `frontend/sonar-project.propertie
 
 * Access + refresh tokens live in `localStorage` (simple for an SPA). For stricter XSS resistance move the refresh token to an `httpOnly` `SameSite` cookie.
 * `OVERDUE` is applied by the daily cron; a payment becomes overdue at the next run, not the instant it passes its due date.
-* Payments are manual-verification only (no payment gateway). Amounts are whole rupees / decimals without a ledger of partial payments.
+* Payments are marked PAID immediately upon proof submission with instant receipt generation (no payment gateway). Amounts are whole rupees / decimals without a ledger of partial payments.
 * The SMS gateway is a stub (`utils/sms.js`), and emergency numbers are a secretary-managed directory (residents' personal emergency contacts stay visible to the secretary only).
 * Ideas: per-flat multiple logins, late fees, recurring monthly auto-collections, PWA offline shell.

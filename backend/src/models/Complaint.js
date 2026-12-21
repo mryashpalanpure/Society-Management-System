@@ -7,6 +7,7 @@ const commentSchema = new Schema(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     userName: String,
+    userRole: { type: String, enum: ['SECRETARY', 'MEMBER'] },
     text: { type: String, required: true, maxlength: 1000 },
     at: { type: Date, default: Date.now },
   },

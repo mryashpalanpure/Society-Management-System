@@ -11,6 +11,10 @@ export default function BuildingPicker({ value, onChange, label = 'Applies to' }
       <p className="mb-2 text-xs text-ink-500">Leave all unchecked to include the whole society.</p>
       {isPending ? (
         <p className="text-sm text-ink-500">Loading buildings…</p>
+      ) : data.length === 0 ? (
+        <p className="text-sm text-ink-500">
+          No buildings yet — buildings appear automatically as flat owners register.
+        </p>
       ) : (
         <div className="flex flex-wrap gap-2">
           {data.map((b) => (

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -104,59 +104,44 @@ describe('FamilyForm', () => {
 });
 
 const societies = [{ _id: 's1', name: 'Prayosha Prime A', city: 'Pune' }];
-const buildings = [
-  { _id: 'b1', name: 'A1' },
-  { _id: 'b2', name: 'A2' },
-];
-const flats = [
-  { _id: 'f1', number: '101', occupied: false },
-  { _id: 'f2', number: '102', occupied: true },
-];
 
 const residentRoutes = (extra = {}) => ({
   '/public/societies': societies,
-  '/public/societies/s1/buildings': buildings,
-  '/public/societies/s1/buildings/b1/flats': flats,
   ...extra,
 });
 
 async function fillAccount(user) {
   await screen.findByRole('option', { name: /Prayosha Prime A/ });
   await user.selectOptions(await screen.findByLabelText('Society'), 's1');
-  await user.selectOptions(await screen.findByRole('combobox', { name: 'Building' }), 'b1');
-  await user.selectOptions(await screen.findByRole('combobox', { name: 'Flat' }), 'f1');
+  await user.type(screen.getByLabelText('Building name'), 'A1');
+  await user.type(screen.getByLabelText('Flat number'), '101');
   await user.type(screen.getByLabelText('Your full name'), 'Asha Rao');
   await user.type(screen.getByLabelText('Email'), 'asha@example.com');
+  await user.type(screen.getByLabelText('Username'), 'asha_rao');
   await user.type(screen.getByLabelText('Password'), 'Passw0rd!x');
 }
 
 describe('resident registration', () => {
-  it('cascades society -> building -> flat and marks taken flats', async () => {
+  it('uses text inputs for building name and flat number (no building/flat dropdowns)', async () => {
     routeApi(api, residentRoutes());
-    const user = userEvent.setup();
     renderWithProviders(<RegisterResidentPage />);
-    expect(screen.getByRole('combobox', { name: 'Building' })).toBeDisabled();
-    expect(screen.getByRole('combobox', { name: 'Flat' })).toBeDisabled();
     await screen.findByRole('option', { name: /Prayosha Prime A/ });
-    await user.selectOptions(await screen.findByLabelText('Society'), 's1');
-    const building = await screen.findByRole('combobox', { name: 'Building' });
-    await waitFor(() =>
-      expect(within(building).getByRole('option', { name: 'A2' })).toBeInTheDocument(),
-    );
-    await user.selectOptions(building, 'b1');
-    await waitFor(() => expect(screen.getByRole('option', { name: '102 (taken)' })).toBeDisabled());
+    expect(screen.getByRole('textbox', { name: 'Building name' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Flat number' })).toBeInTheDocument();
   });
 
   it('blocks submission and shows errors when compulsory fields are empty', async () => {
     routeApi(api, residentRoutes());
     const user = userEvent.setup();
     renderWithProviders(<RegisterResidentPage />);
-    await user.click(screen.getByRole('button', { name: 'Send for approval' }));
+    await user.click(screen.getByRole('button', { name: 'Register flat' }));
     const text = screen
       .getAllByRole('alert')
       .map((a) => a.textContent)
       .join(' | ');
     expect(text).toContain('Select your society');
+    expect(text).toContain('Enter your building name');
+    expect(text).toContain('Enter your flat number');
     expect(text).toContain('Mobile number is required');
     expect(text).toContain('Emergency contact name is required');
     expect(api.post).not.toHaveBeenCalled();
@@ -172,7 +157,7 @@ describe('resident registration', () => {
     await user.type(screen.getByLabelText('Emergency contact name'), 'Ravi');
     await user.type(screen.getByLabelText('Emergency contact relation'), 'Brother');
     await user.type(screen.getByLabelText('Emergency contact number'), '12345');
-    await user.click(screen.getByRole('button', { name: 'Send for approval' }));
+    await user.click(screen.getByRole('button', { name: 'Register flat' }));
     expect(
       await screen.findByText('Mobile number must be a valid 10-digit Indian number'),
     ).toBeInTheDocument();
@@ -184,12 +169,12 @@ describe('resident registration', () => {
     await user.type(screen.getByLabelText('Mobile number'), '9876543210');
     await user.clear(screen.getByLabelText('Emergency contact number'));
     await user.type(screen.getByLabelText('Emergency contact number'), '9876543210');
-    await user.click(screen.getByRole('button', { name: 'Send for approval' }));
+    await user.click(screen.getByRole('button', { name: 'Register flat' }));
     expect(await screen.findByText('Must differ from your own number')).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
   });
 
-  it('submits a complete registration with the family payload', async () => {
+  it('submits a complete registration and activates immediately', async () => {
     routeApi(api, residentRoutes({ 'POST /auth/register': { _id: 'u1' } }));
     const user = userEvent.setup();
     renderWithProviders(<RegisterResidentPage />);
@@ -203,15 +188,17 @@ describe('resident registration', () => {
     await user.type(screen.getByLabelText('Emergency contact name'), 'Ravi');
     await user.type(screen.getByLabelText('Emergency contact relation'), 'Brother');
     await user.type(screen.getByLabelText('Emergency contact number'), '9123456780');
-    await user.click(screen.getByRole('button', { name: 'Send for approval' }));
+    await user.click(screen.getByRole('button', { name: 'Register flat' }));
 
-    expect(await screen.findByText('Registration received')).toBeInTheDocument();
+    expect(await screen.findByText('Registration complete')).toBeInTheDocument();
+    expect(screen.getByText(/registered and active/i)).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith('/auth/register', {
       societyId: 's1',
-      buildingId: 'b1',
-      flatId: 'f1',
+      buildingName: 'A1',
+      flatNumber: '101',
       name: 'Asha Rao',
       email: 'asha@example.com',
+      username: 'asha_rao',
       password: 'Passw0rd!x',
       mobile: '9876543210',
       family: { headName: 'Asha Rao', members: [{ name: 'Kid', age: 6, relation: 'Son' }] },
@@ -237,64 +224,39 @@ describe('resident registration', () => {
     await user.type(screen.getByLabelText('Emergency contact name'), 'Ravi');
     await user.type(screen.getByLabelText('Emergency contact relation'), 'Brother');
     await user.type(screen.getByLabelText('Emergency contact number'), '9123456780');
-    await user.click(screen.getByRole('button', { name: 'Send for approval' }));
+    await user.click(screen.getByRole('button', { name: 'Register flat' }));
     expect(
       await screen.findByText('This flat already has a registered resident'),
     ).toBeInTheDocument();
-    expect(screen.queryByText('Registration received')).not.toBeInTheDocument();
+    expect(screen.queryByText('Registration complete')).not.toBeInTheDocument();
   });
 
-  it('supports optional mobile OTP verification and sends the proof token', async () => {
+  it('registers directly with a mandatory mobile number and no OTP controls', async () => {
     routeApi(
       api,
       residentRoutes({
-        'POST /auth/otp/send': { sent: true, devOtp: '123456' },
-        'POST /auth/otp/verify': { otpToken: 'proof-token' },
         'POST /auth/register': { _id: 'u1' },
       }),
     );
     const user = userEvent.setup();
     renderWithProviders(<RegisterResidentPage />);
-    const sendBtn = screen.getByRole('button', { name: 'Send OTP' });
-    expect(sendBtn).toBeDisabled();
-    await user.type(screen.getByLabelText('Mobile number'), '9876543210');
-    await user.click(sendBtn);
-    expect(await screen.findByText('Dev mode - your OTP is 123456')).toBeInTheDocument();
-    await user.type(screen.getByLabelText('OTP code'), '123456');
-    await user.click(screen.getByRole('button', { name: 'Verify' }));
-    expect(await screen.findByText(/Mobile number verified/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send OTP' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('OTP code')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Verify' })).not.toBeInTheDocument();
 
     await fillAccount(user);
+    await user.type(screen.getByLabelText('Mobile number'), '9876543210');
     await user.type(screen.getByLabelText('Head of family'), 'Asha Rao');
     await user.type(screen.getByLabelText('Emergency contact name'), 'Ravi');
     await user.type(screen.getByLabelText('Emergency contact relation'), 'Brother');
     await user.type(screen.getByLabelText('Emergency contact number'), '9123456780');
-    await user.click(screen.getByRole('button', { name: 'Send for approval' }));
-    await screen.findByText('Registration received');
+    await user.click(screen.getByRole('button', { name: 'Register flat' }));
+    await screen.findByText('Registration complete');
     expect(api.post).toHaveBeenLastCalledWith(
       '/auth/register',
-      expect.objectContaining({ otpToken: 'proof-token' }),
+      expect.objectContaining({ mobile: '9876543210' }),
     );
-  });
-
-  it('shows OTP errors and resets verification when the number changes', async () => {
-    routeApi(
-      api,
-      residentRoutes({
-        'POST /auth/otp/send': { sent: true },
-        'POST /auth/otp/verify': () => {
-          throw apiError('Incorrect OTP');
-        },
-      }),
-    );
-    const user = userEvent.setup();
-    renderWithProviders(<RegisterResidentPage />);
-    await user.type(screen.getByLabelText('Mobile number'), '9876543210');
-    await user.click(screen.getByRole('button', { name: 'Send OTP' }));
-    expect(await screen.findByText('OTP sent by SMS')).toBeInTheDocument();
-    await user.type(screen.getByLabelText('OTP code'), '000000');
-    await user.click(screen.getByRole('button', { name: 'Verify' }));
-    expect(await screen.findByText('Incorrect OTP')).toBeInTheDocument();
+    expect(api.post.mock.calls.at(-1)[1]).not.toHaveProperty('otpToken');
   });
 
   it('validateAccount helper', () => {
@@ -302,24 +264,37 @@ describe('resident registration', () => {
       Object.keys(
         validateAccount({
           societyId: '',
-          buildingId: '',
-          flatId: '',
+          buildingName: '',
+          flatNumber: '',
           name: '',
           email: '',
+          username: '',
           password: '',
         }),
       ).sort(),
-    ).toEqual(['buildingId', 'email', 'flatId', 'name', 'password', 'societyId']);
+    ).toEqual(['buildingName', 'email', 'flatNumber', 'name', 'password', 'societyId', 'username']);
     expect(
       validateAccount({
         societyId: 's',
-        buildingId: 'b',
-        flatId: 'f',
+        buildingName: 'A1',
+        flatNumber: '101',
         name: 'Asha',
         email: 'a@b.co',
+        username: 'asha_rao',
         password: 'Passw0rd!x',
       }),
     ).toEqual({});
+  });
+
+  it('toggles password visibility on login and registration forms', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<LoginPage />, { auth: makeAuth('SECRETARY', { user: null, role: null }) });
+    const pw = screen.getByLabelText('Password');
+    expect(pw).toHaveAttribute('type', 'password');
+    await user.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(pw).toHaveAttribute('type', 'text');
+    await user.click(screen.getByRole('button', { name: 'Hide password' }));
+    expect(pw).toHaveAttribute('type', 'password');
   });
 });
 
@@ -351,7 +326,7 @@ describe('society registration', () => {
     routeApi(api, { 'POST /auth/register-society': { society: { _id: 's' } } });
     const user = userEvent.setup();
     renderWithProviders(<RegisterSocietyPage />);
-    await user.click(screen.getByRole('button', { name: 'Submit for approval' }));
+    await user.click(screen.getByRole('button', { name: 'Register society' }));
     expect(screen.getAllByRole('alert').length).toBeGreaterThan(3);
     await user.type(screen.getByLabelText('Society name'), valid.name);
     await user.type(screen.getByLabelText('City'), valid.city);
@@ -361,8 +336,8 @@ describe('society registration', () => {
     await user.type(screen.getByLabelText('Secretary mobile'), valid.sMobile);
     await user.type(screen.getByLabelText('Username'), valid.username);
     await user.type(screen.getByLabelText('Password'), valid.password);
-    await user.click(screen.getByRole('button', { name: 'Submit for approval' }));
-    expect(await screen.findByText(/awaiting platform approval/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Register society' }));
+    expect(await screen.findByText(/registered and ready to use/)).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith('/auth/register-society', {
       society: { name: 'Prayosha Prime A', address: '1 Park Road', city: 'Pune' },
       secretary: {
@@ -392,7 +367,7 @@ describe('society registration', () => {
        
       await user.type(screen.getByLabelText(label), value);
     }
-    await user.click(screen.getByRole('button', { name: 'Submit for approval' }));
+    await user.click(screen.getByRole('button', { name: 'Register society' }));
     expect(await screen.findByText('Email or username is already registered')).toBeInTheDocument();
   });
 });

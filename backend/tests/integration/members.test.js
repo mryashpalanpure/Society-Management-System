@@ -1,6 +1,5 @@
 const { api, auth, makeSociety, makeMember } = require('../helpers/factories');
-const { sendMail } = require('../../src/utils/mailer');
-const { User, Notification } = require('../../src/models');
+const { User } = require('../../src/models');
 
 describe('resident directory', () => {
   it('secretary sees every family with full details, filters and pagination', async () => {
@@ -87,71 +86,15 @@ describe('resident directory', () => {
   });
 });
 
-describe('member approval', () => {
-  it('approve activates, notifies (in-app + email) and is audited', async () => {
+describe('member approval endpoint removed', () => {
+  it('no longer exposes PATCH /members/:id/review', async () => {
     const s = await makeSociety();
-    const m = await makeMember(s, { status: 'PENDING' });
+    const m = await makeMember(s);
     const res = await api()
       .patch(`/api/v1/members/${m.user._id}/review`)
       .set(auth(s.token))
       .send({ decision: 'APPROVE' });
-    expect(res.status).toBe(200);
-    expect(res.body.data.status).toBe('ACTIVE');
-    expect(res.body.data.approvedBy).toBe(String(s.secretary._id));
-    expect(
-      await Notification.countDocuments({
-        societyId: s.society._id,
-        userId: m.user._id,
-        type: 'MEMBER',
-      }),
-    ).toBe(1);
-    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({ to: m.user.email }));
-    const logs = await api().get('/api/v1/audit-logs').set(auth(s.token));
-    expect(logs.body.data.map((l) => l.action)).toContain('MEMBER_APPROVED');
-  });
-
-  it('reject needs a reason and keeps the reason', async () => {
-    const s = await makeSociety();
-    const m = await makeMember(s, { status: 'PENDING' });
-    const url = `/api/v1/members/${m.user._id}/review`;
-    expect((await api().patch(url).set(auth(s.token)).send({ decision: 'REJECT' })).status).toBe(
-      400,
-    );
-    const res = await api()
-      .patch(url)
-      .set(auth(s.token))
-      .send({ decision: 'REJECT', reason: 'Not a resident' });
-    expect(res.body.data).toMatchObject({ status: 'REJECTED', rejectionReason: 'Not a resident' });
-  });
-
-  it('cannot be reviewed twice and members cannot review', async () => {
-    const s = await makeSociety();
-    const m = await makeMember(s, { status: 'PENDING' });
-    const url = `/api/v1/members/${m.user._id}/review`;
-    await api().patch(url).set(auth(s.token)).send({ decision: 'APPROVE' });
-    const again = await api()
-      .patch(url)
-      .set(auth(s.token))
-      .send({ decision: 'REJECT', reason: 'changed my mind' });
-    expect(again.status).toBe(409);
-    expect(again.body.error.code).toBe('ALREADY_REVIEWED');
-    const other = await makeMember(s, { building: 'A2' });
-    expect(
-      (
-        await api()
-          .patch(`/api/v1/members/${m.user._id}/review`)
-          .set(auth(other.token))
-          .send({ decision: 'APPROVE' })
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await api()
-          .patch('/api/v1/members/64b000000000000000000009/review')
-          .set(auth(s.token))
-          .send({ decision: 'APPROVE' })
-      ).status,
-    ).toBe(404);
+    expect(res.status).toBe(404);
   });
 });
 
@@ -272,17 +215,61 @@ describe('emergency directory', () => {
       (await api().delete(`/api/v1/emergency/${created.body.data._id}`).set(auth(s.token))).status,
     ).toBe(404);
   });
+
+  it('shares resident emergency contacts across the whole society without exposing private fields', async () => {
+    const s = await makeSociety();
+    const otherSociety = await makeSociety({ name: 'Other Society' });
+    const yash = await makeMember(s, { building: 'A1', flatIndex: 0 });
+    await api()
+      .patch('/api/v1/members/me')
+      .set(auth(yash.token))
+      .send({
+        emergencyContact: { name: 'Yash Brother', relation: 'Brother', mobile: '9123456789' },
+      });
+    // Newly registered resident in a different building (A2)
+    const shaurya = await makeMember(s, { building: 'A2', flatIndex: 0 });
+    // Resident in another society must NOT appear
+    const outsider = await makeMember(otherSociety, { building: 'A1', flatIndex: 0 });
+    await api()
+      .patch('/api/v1/members/me')
+      .set(auth(outsider.token))
+      .send({
+        emergencyContact: { name: 'Outsider Contact', relation: 'Friend', mobile: '9988776655' },
+      });
+
+    for (const token of [shaurya.token, yash.token, s.token]) {
+      const res = await api().get('/api/v1/emergency/contacts').set(auth(token));
+      expect(res.status).toBe(200);
+      expect(res.body.data.map((m) => m._id).sort()).toEqual(
+        [String(yash.user._id), String(shaurya.user._id)].sort(),
+      );
+      const yashRow = res.body.data.find((m) => m._id === String(yash.user._id));
+      expect(yashRow).toMatchObject({
+        name: yash.user.name,
+        building: 'A1',
+        flat: '101',
+        emergencyContact: { name: 'Yash Brother', relation: 'Brother', mobile: '9123456789' },
+      });
+      expect(yashRow.email).toBeUndefined();
+      expect(yashRow.mobile).toBeUndefined();
+      expect(yashRow.family).toBeUndefined();
+      expect(yashRow.passwordHash).toBeUndefined();
+    }
+  });
 });
 
 describe('audit log', () => {
   it('is secretary-only and paginated', async () => {
     const s = await makeSociety();
     const m = await makeMember(s);
-    await api().post('/api/v1/buildings').set(auth(s.token)).send({ name: 'A9' });
+    await api()
+      .post('/api/v1/emergency')
+      .set(auth(s.token))
+      .send({ title: 'Gate Security', phone: '9876543210' });
     const logs = await api().get('/api/v1/audit-logs?limit=1').set(auth(s.token));
     expect(logs.status).toBe(200);
     expect(logs.body.data[0]).toMatchObject({
-      action: 'BUILDING_CREATED',
+      action: 'EMERGENCY_CONTACT_ADDED',
       actorName: s.secretary.name,
     });
     expect(logs.body.meta.limit).toBe(1);

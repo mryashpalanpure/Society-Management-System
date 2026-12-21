@@ -161,7 +161,7 @@ describe('format helpers', () => {
     expect(labelize(undefined)).toBe('');
     expect(statusTone('PAID')).toBe('green');
     expect(statusTone('OVERDUE')).toBe('red');
-    expect(statusTone('SUBMITTED')).toBe('blue');
+    expect(statusTone('IN_PROGRESS')).toBe('blue');
     expect(statusTone('???')).toBe('gray');
   });
 });

@@ -96,9 +96,9 @@ describe('input hardening', () => {
     const { residentPayload } = require('../helpers/factories');
     const res = await api()
       .post('/api/v1/auth/register')
-      .send({ ...residentPayload(s), role: 'SECRETARY', status: 'ACTIVE', approvedBy: 'x' });
+      .send({ ...residentPayload(s), role: 'SECRETARY', status: 'SUSPENDED', approvedBy: 'x' });
     expect(res.status).toBe(201);
-    expect(res.body.data).toMatchObject({ role: 'MEMBER', status: 'PENDING' });
+    expect(res.body.data).toMatchObject({ role: 'MEMBER', status: 'ACTIVE' });
     expect(res.body.data.approvedBy).toBeUndefined();
   });
 

@@ -4,7 +4,7 @@ const { monthRange } = require('../utils/dates');
 
 const total = (rows) => (rows[0] ? rows[0].total : 0);
 
-/** Monthly transparency report: income (verified payments) vs expenses, with running balance. */
+/** Monthly transparency report: income (paid payments) vs expenses, with running balance. */
 async function monthly(ctx, month) {
   const range = monthRange(month);
   if (!range) throw AppError.badRequest('Month must be YYYY-MM');

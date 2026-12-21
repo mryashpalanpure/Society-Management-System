@@ -13,7 +13,6 @@ import MyPaymentsPage, { validatePaymentForm } from '../src/features/member/MyPa
 import ProfilePage from '../src/features/member/ProfilePage';
 import AnnouncementsPage, { validateAnnouncement } from '../src/features/shared/AnnouncementsPage';
 import ComplaintsPage, { NEXT_STATUS } from '../src/features/shared/ComplaintsPage';
-import PollsPage from '../src/features/shared/PollsPage';
 import ReportPage from '../src/features/shared/ReportPage';
 import DirectoryPage from '../src/features/shared/DirectoryPage';
 import EmergencyPage from '../src/features/shared/EmergencyPage';
@@ -49,7 +48,7 @@ describe('member: my payments', () => {
         upiQrKey: 's1/qr/q.png',
       },
     },
-    'POST /payments/p1/submit': {},
+    'POST /payments/p1/submit': { _id: 'p1', status: 'PAID', receiptNo: 'RCT-2026-ABC123' },
     ...extra,
   });
 
@@ -72,7 +71,7 @@ describe('member: my payments', () => {
     ).toEqual({});
   });
 
-  it('shows bank details + QR, validates, then submits proof as multipart', async () => {
+  it('shows bank details + QR, validates, submits proof, marks PAID and offers receipt download', async () => {
     api.fetchBlob.mockResolvedValue(new Blob(['x'], { type: 'image/png' }));
     routeApi(api, routes([payment()]));
     const user = userEvent.setup();
@@ -82,7 +81,7 @@ describe('member: my payments', () => {
     expect(screen.getByText('prayosha@sbi')).toBeInTheDocument();
     expect(await screen.findByAltText('UPI QR code')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Submit for verification' }));
+    await user.click(screen.getByRole('button', { name: 'Pay & get receipt' }));
     expect(screen.getByText('Transaction / UTR id is required')).toBeInTheDocument();
     expect(screen.getByText('Attach a screenshot of the payment')).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
@@ -90,13 +89,24 @@ describe('member: my payments', () => {
     await user.type(screen.getByLabelText('Transaction / UTR id'), 'UTR123456789');
     await user.selectOptions(screen.getByLabelText('Paid via'), 'BANK_TRANSFER');
     await user.upload(screen.getByLabelText('Payment screenshot'), png());
-    await user.click(screen.getByRole('button', { name: 'Submit for verification' }));
+    await user.click(screen.getByRole('button', { name: 'Pay & get receipt' }));
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     const [url, form] = api.post.mock.calls[0];
     expect(url).toBe('/payments/p1/submit');
     expect(form.get('utr')).toBe('UTR123456789');
     expect(form.get('method')).toBe('BANK_TRANSFER');
     expect(form.get('screenshot')).toBeInstanceOf(File);
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Payment completed! Receipt RCT-2026-ABC123 is ready to download.',
+    );
+    expect(screen.getByText('Paid')).toBeInTheDocument();
+    api.downloadFile.mockResolvedValueOnce(undefined);
+    await user.click(screen.getByRole('button', { name: 'Download receipt' }));
+    expect(api.downloadFile).toHaveBeenCalledWith(
+      '/payments/p1/receipt',
+      'RCT-2026-ABC123.pdf',
+    );
   });
 
   it('shows the API error for a reused UTR', async () => {
@@ -108,7 +118,7 @@ describe('member: my payments', () => {
     await user.click(await screen.findByRole('button', { name: 'Pay now' }));
     await user.type(await screen.findByLabelText('Transaction / UTR id'), 'UTR123456789');
     await user.upload(screen.getByLabelText('Payment screenshot'), png());
-    await user.click(screen.getByRole('button', { name: 'Submit for verification' }));
+    await user.click(screen.getByRole('button', { name: 'Pay & get receipt' }));
     expect(await screen.findByText('This transaction id was already used')).toBeInTheDocument();
   });
 
@@ -124,33 +134,20 @@ describe('member: my payments', () => {
     expect(await screen.findByText(/has not added payment details/)).toBeInTheDocument();
   });
 
-  it('REJECTED shows the reason and allows a resubmission', async () => {
-    routeApi(
-      api,
-      routes([payment({ status: 'REJECTED', rejectionReason: 'Amount does not match' })]),
-    );
-    renderWithProviders(<MyPaymentsPage />, { role: 'MEMBER' });
-    expect(await screen.findByText(/Amount does not match/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Resubmit payment' })).toBeInTheDocument();
-  });
-
-  it('SUBMITTED waits for the secretary; PAID offers a receipt download', async () => {
+  it('PAID displays receipt info and offers a receipt download', async () => {
     routeApi(
       api,
       routes([
-        payment({ _id: 'p2', status: 'SUBMITTED', utr: 'UTRSUBMIT123' }),
-        payment({ _id: 'p3', status: 'PAID' }),
+        payment({ _id: 'p3', status: 'PAID', utr: 'UTRSUBMIT123', receiptNo: 'RCT-2026-0001' }),
       ]),
     );
     const user = userEvent.setup();
     renderWithProviders(<MyPaymentsPage />, { role: 'MEMBER' });
-    expect(
-      await screen.findByText(/waiting for the secretary to verify \(UTR UTRSUBMIT123\)/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/Receipt RCT-2026-0001/)).toBeInTheDocument();
     expect(screen.queryAllByRole('button', { name: 'Pay now' })).toHaveLength(0);
     api.downloadFile.mockResolvedValueOnce(undefined);
     await user.click(screen.getByRole('button', { name: 'Download receipt' }));
-    expect(api.downloadFile).toHaveBeenCalledWith('/payments/p3/receipt', 'receipt.pdf');
+    expect(api.downloadFile).toHaveBeenCalledWith('/payments/p3/receipt', 'RCT-2026-0001.pdf');
     api.downloadFile.mockRejectedValueOnce(
       apiError('Receipt is available only for paid payments', 409),
     );
@@ -295,7 +292,10 @@ describe('complaints', () => {
     createdAt: '2026-11-10T10:00:00Z',
     userId: { name: 'Aarav' },
     buildingId: { name: 'A1' },
-    comments: [{ userName: 'Meenal', text: 'Plumber informed' }],
+    comments: [
+      { userName: 'Meenal', userRole: 'SECRETARY', text: 'Plumber informed' },
+      { userName: 'Aarav', userRole: 'MEMBER', text: 'Thanks!' },
+    ],
     ...over,
   });
 
@@ -330,6 +330,8 @@ describe('complaints', () => {
     const user = userEvent.setup();
     renderWithProviders(<ComplaintsPage />, { role: 'SECRETARY' });
     expect(await screen.findByText('Water leakage')).toBeInTheDocument();
+    expect(screen.getByText('Secretary Meenal:')).toBeInTheDocument();
+    expect(screen.getByText('Flat Owner Aarav:')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Submit complaint' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mark Resolved' })).not.toBeInTheDocument(); // OPEN -> RESOLVED is not allowed
     await user.click(screen.getByRole('button', { name: 'Mark In progress' }));
@@ -364,89 +366,6 @@ describe('complaints', () => {
   });
 });
 
-describe('polls', () => {
-  const poll = (over = {}) => ({
-    _id: 'q1',
-    question: 'Lobby colour?',
-    closed: false,
-    closesAt: '2030-01-01T00:00:00Z',
-    totalVotes: 3,
-    myVote: null,
-    options: [
-      { _id: 'o1', text: 'White', votes: 2 },
-      { _id: 'o2', text: 'Grey', votes: 1 },
-    ],
-    ...over,
-  });
-
-  it('a resident votes once and sees percentages', async () => {
-    routeApi(api, { '/polls': [poll()], 'POST /polls/q1/vote': {} });
-    const user = userEvent.setup();
-    renderWithProviders(<PollsPage />, { role: 'MEMBER' });
-    await screen.findByText('Lobby colour?');
-    expect(screen.getByText('2 (67%)')).toBeInTheDocument();
-    const vote = screen.getByRole('button', { name: 'Cast my vote' });
-    expect(vote).toBeDisabled();
-    await user.click(screen.getByRole('radio', { name: /Grey/ }));
-    await user.click(vote);
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/polls/q1/vote', { optionId: 'o2' }),
-    );
-  });
-
-  it('hides voting after you voted or when closed', async () => {
-    routeApi(api, {
-      '/polls': [
-        poll({ myVote: 'o1' }),
-        poll({ _id: 'q2', question: 'Closed poll', closed: true }),
-      ],
-    });
-    renderWithProviders(<PollsPage />, { role: 'MEMBER' });
-    await screen.findByText('Lobby colour?');
-    expect(screen.getByText('Your vote')).toBeInTheDocument();
-    expect(screen.getByText('Closed')).toBeInTheDocument();
-    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
-  });
-
-  it('shows "already voted" errors', async () => {
-    routeApi(api, { '/polls': [poll()] });
-    api.post.mockRejectedValueOnce(apiError('You have already voted in this poll', 409));
-    const user = userEvent.setup();
-    renderWithProviders(<PollsPage />, { role: 'MEMBER' });
-    await user.click(await screen.findByRole('radio', { name: /White/ }));
-    await user.click(screen.getByRole('button', { name: 'Cast my vote' }));
-    expect(await screen.findByText('You have already voted in this poll')).toBeInTheDocument();
-  });
-
-  it('secretary creates a poll (needs question, 2 options, closing time)', async () => {
-    routeApi(api, { '/polls': [], '/buildings': [], 'POST /polls': {} });
-    const user = userEvent.setup();
-    renderWithProviders(<PollsPage />, { role: 'SECRETARY' });
-    await user.click(await screen.findByRole('button', { name: 'Publish poll' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Write the poll question');
-    await user.type(screen.getByLabelText('Question'), 'Paint colour for lobby?');
-    await user.click(screen.getByRole('button', { name: 'Publish poll' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Add at least two options');
-    await user.type(screen.getByLabelText('Option 1'), 'White');
-    await user.click(screen.getByRole('button', { name: '+ Add option' }));
-    await user.type(screen.getByLabelText('Option 3'), 'Beige');
-    await user.click(screen.getByRole('button', { name: 'Publish poll' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Pick when the poll closes');
-    await user.type(screen.getByLabelText('Option 2'), 'Grey');
-    await user.type(screen.getByLabelText('Closes at'), '2030-01-01T10:00');
-    await user.click(screen.getByRole('button', { name: 'Publish poll' }));
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith(
-        '/polls',
-        expect.objectContaining({
-          question: 'Paint colour for lobby?',
-          options: ['White', 'Grey', 'Beige'],
-        }),
-      ),
-    );
-  });
-});
-
 describe('monthly report', () => {
   const report = {
     month: '2026-11',
@@ -468,7 +387,7 @@ describe('monthly report', () => {
     expect(screen.getByText('Security (2)')).toBeInTheDocument();
     expect(screen.getByText('Opening balance').nextSibling).toHaveTextContent('1,000');
     expect(screen.getByText('Closing balance').nextSibling).toHaveTextContent('4,000');
-    expect(screen.getByText('3 verified payment(s)')).toBeInTheDocument();
+    expect(screen.getByText('3 paid payment(s)')).toBeInTheDocument();
   });
 
   it('handles an empty month and changing months', async () => {
@@ -563,8 +482,18 @@ describe('emergency directory', () => {
     },
   ];
 
-  it('members get click-to-call links', async () => {
-    routeApi(api, { '/emergency': entries });
+  const residentContacts = [
+    {
+      _id: 'm1',
+      name: 'Aarav Sharma',
+      building: 'A1',
+      flat: '101',
+      emergencyContact: { name: 'Ravi', relation: 'Brother', mobile: '9123456780' },
+    },
+  ];
+
+  it('members get click-to-call links and see resident emergency contacts across the society', async () => {
+    routeApi(api, { '/emergency': entries, '/emergency/contacts': residentContacts });
     renderWithProviders(<EmergencyPage />, { role: 'MEMBER' });
     expect(await screen.findByRole('link', { name: 'Call Ambulance' })).toHaveAttribute(
       'href',
@@ -574,14 +503,19 @@ describe('emergency directory', () => {
       'href',
       'tel:9822099001',
     );
+    expect(await screen.findByText('Resident emergency contacts')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('link', { name: 'Call emergency contact for Aarav Sharma' }),
+    ).toHaveAttribute('href', 'tel:9123456780');
     expect(screen.getByText(/Building A1/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Remove/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Add an emergency number')).not.toBeInTheDocument();
   });
 
-  it('secretary validates and adds numbers, and removes them', async () => {
+  it('secretary validates and adds numbers, sees resident emergency contacts, and removes them', async () => {
     routeApi(api, {
       '/emergency': entries,
+      '/emergency/contacts': residentContacts,
       '/buildings': [{ _id: 'b1', name: 'A1' }],
       'POST /emergency': {},
       'DELETE /emergency/e1': {},
@@ -589,6 +523,10 @@ describe('emergency directory', () => {
     const user = userEvent.setup();
     renderWithProviders(<EmergencyPage />, { role: 'SECRETARY' });
     await screen.findByText('Add an emergency number');
+    expect(await screen.findByText('Resident emergency contacts')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('link', { name: 'Call emergency contact for Aarav Sharma' }),
+    ).toHaveAttribute('href', 'tel:9123456780');
     await user.click(screen.getByRole('button', { name: 'Add number' }));
     expect(screen.getByRole('alert')).toHaveTextContent('Enter a name');
     await user.type(screen.getByLabelText('Name'), 'Plumber');
@@ -611,7 +549,7 @@ describe('emergency directory', () => {
   });
 
   it('empty state and add errors', async () => {
-    routeApi(api, { '/emergency': [], '/buildings': [] });
+    routeApi(api, { '/emergency': [], '/emergency/contacts': [], '/buildings': [] });
     api.post.mockRejectedValueOnce(apiError('One or more buildings are invalid'));
     const user = userEvent.setup();
     renderWithProviders(<EmergencyPage />, { role: 'SECRETARY' });

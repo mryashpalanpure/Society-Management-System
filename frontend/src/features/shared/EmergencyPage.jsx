@@ -97,6 +97,51 @@ function AddNumber() {
   );
 }
 
+function ResidentEmergencyContacts() {
+  const query = useGet(['emergency', 'contacts'], '/emergency/contacts');
+  return (
+    <section className="mt-10">
+      <h2 className="mb-3 text-xl font-bold">Resident emergency contacts</h2>
+      <Async
+        query={query}
+        empty={
+          <EmptyState
+            title="No resident emergency contacts yet"
+            hint="Emergency contacts added by flat owners appear here automatically."
+          />
+        }
+      >
+        {(items) => (
+          <div className="grid gap-4 sm:grid-cols-2">
+            {items.map((m) => (
+              <Card key={m._id} className="!p-4">
+                <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">
+                  {m.name} · {m.building}-{m.flat}
+                </p>
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold">
+                    {m.emergencyContact.name}{' '}
+                    <span className="font-normal text-ink-500">
+                      ({m.emergencyContact.relation})
+                    </span>
+                  </p>
+                  <a
+                    href={`tel:${m.emergencyContact.mobile}`}
+                    aria-label={`Call emergency contact for ${m.name}`}
+                    className="inline-flex min-h-[40px] shrink-0 items-center rounded-xl bg-brand-700 px-3.5 py-1.5 font-display text-sm font-bold text-white shadow-sm transition hover:bg-brand-800"
+                  >
+                    📞 {m.emergencyContact.mobile}
+                  </a>
+                </div>
+              </Card>
+            ))}
+          </div>
+        )}
+      </Async>
+    </section>
+  );
+}
+
 export default function EmergencyPage() {
   const { role } = useAuth();
   const query = useGet(['emergency'], '/emergency');
@@ -114,12 +159,12 @@ export default function EmergencyPage() {
                   {labelize(e.category)}
                   {e.buildingId?.name ? ` · Building ${e.buildingId.name}` : ' · Whole society'}
                 </p>
-                <div className="mt-1 flex items-center justify-between gap-3">
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
                   <p className="font-bold">{e.title}</p>
                   <a
                     href={`tel:${e.phone}`}
                     aria-label={`Call ${e.title}`}
-                    className="rounded-xl bg-brand-700 px-4 py-2 font-display font-bold text-white hover:bg-brand-800"
+                    className="inline-flex min-h-[40px] shrink-0 items-center rounded-xl bg-brand-700 px-3.5 py-1.5 font-display text-sm font-bold text-white shadow-sm transition hover:bg-brand-800"
                   >
                     📞 {e.phone}
                   </a>
@@ -139,6 +184,7 @@ export default function EmergencyPage() {
           </div>
         )}
       </Async>
+      <ResidentEmergencyContacts />
     </>
   );
 }

@@ -2,20 +2,20 @@ import axios from 'axios';
 
 const STORAGE_KEY = 'societyhub.auth';
 
-/** Tokens live in localStorage (simple for a SPA demo; an httpOnly cookie is the hardened alternative). */
+/** Tokens live in sessionStorage so separate tabs can hold independent sessions (e.g. secretary and flat owner). */
 export const tokenStore = {
   get() {
     try {
-      return JSON.parse(localStorage.getItem(STORAGE_KEY));
+      return JSON.parse(sessionStorage.getItem(STORAGE_KEY));
     } catch {
       return null;
     }
   },
   set(tokens) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(tokens));
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(tokens));
   },
   clear() {
-    localStorage.removeItem(STORAGE_KEY);
+    sessionStorage.removeItem(STORAGE_KEY);
   },
 };
 

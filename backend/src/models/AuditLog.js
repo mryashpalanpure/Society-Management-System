@@ -5,7 +5,7 @@ const auditLogSchema = new Schema(
   {
     actorId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     actorName: String,
-    action: { type: String, required: true }, // e.g. PAYMENT_VERIFIED
+    action: { type: String, required: true }, // e.g. PAYMENT_PAID
     entity: { type: String, required: true },
     entityId: Schema.Types.ObjectId,
     meta: Schema.Types.Mixed,

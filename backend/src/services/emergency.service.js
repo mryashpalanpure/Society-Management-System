@@ -1,4 +1,4 @@
-const { emergencyRepo } = require('../repositories');
+const { emergencyRepo, userRepo } = require('../repositories');
 const AppError = require('../utils/AppError');
 const audit = require('./audit.service');
 const { assertBuildings } = require('./building.service');
@@ -7,12 +7,45 @@ const { assertBuildings } = require('./building.service');
 async function list(ctx, { buildingId } = {}) {
   const target = ctx.user.role === 'MEMBER' ? ctx.user.buildingId : buildingId;
   const filter = target
-    ? { $or: [{ buildingId: { $exists: false } }, { buildingId: target }] }
+    ? {
+        $or: [
+          { buildingId: { $exists: false } },
+          { buildingId: null },
+          { buildingId: target },
+        ],
+      }
     : {};
   return emergencyRepo.find(ctx.societyId, filter, {
     sort: { category: 1, title: 1 },
     populate: [{ path: 'buildingId', select: 'name' }],
   });
+}
+
+/** Resident emergency contacts shared across the entire society (strictly tenant-scoped). */
+async function listResidentContacts(ctx) {
+  const users = await userRepo.find(
+    ctx.societyId,
+    {
+      role: 'MEMBER',
+      status: 'ACTIVE',
+      'emergencyContact.mobile': { $exists: true, $ne: '' },
+    },
+    {
+      sort: { name: 1 },
+      select: 'name buildingId flatId emergencyContact',
+      populate: [
+        { path: 'buildingId', select: 'name' },
+        { path: 'flatId', select: 'number' },
+      ],
+    },
+  );
+  return users.map((u) => ({
+    _id: u._id,
+    name: u.name,
+    building: u.buildingId?.name || null,
+    flat: u.flatId?.number || null,
+    emergencyContact: u.emergencyContact,
+  }));
 }
 
 async function create(ctx, body) {
@@ -33,4 +66,4 @@ async function remove(ctx, id) {
   return { deleted: true };
 }
 
-module.exports = { list, create, remove };
+module.exports = { list, listResidentContacts, create, remove };

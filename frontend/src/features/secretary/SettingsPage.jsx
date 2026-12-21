@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { errorMessage, put, toFormData } from '../../lib/api';
 import { useGet, useMutate } from '../../hooks/useApi';
 import { IFSC_REGEX } from '../../lib/validation';
@@ -6,46 +6,99 @@ import SecureFile from '../../components/SecureFile';
 import { Async, Button, Card, Field, FormError, PageHeader } from '../../components/ui';
 
 const blank = { accountName: '', accountNumber: '', ifsc: '', bankName: '', upiId: '' };
+const MAX_QR_BYTES = 5 * 1024 * 1024;
+const UPI_REGEX = /^[\w.-]{2,}@[a-zA-Z0-9.-]{2,}$/;
 
 export function validateBank(f) {
   const errors = {};
-  if (f.accountName.trim().length < 2) errors.accountName = 'Account name is required';
-  if (!/^\d{9,18}$/.test(f.accountNumber))
+  const accountNumber = String(f.accountNumber || '').replace(/\s+/g, '');
+  const ifsc = String(f.ifsc || '').trim();
+  const upiId = String(f.upiId || '').trim();
+  if (String(f.accountName || '').trim().length < 2) errors.accountName = 'Account name is required';
+  if (!/^\d{9,18}$/.test(accountNumber))
     errors.accountNumber = 'Account number must be 9-18 digits';
-  if (!IFSC_REGEX.test(f.ifsc)) errors.ifsc = 'Enter a valid IFSC (e.g. SBIN0001234)';
-  if (f.bankName.trim().length < 2) errors.bankName = 'Bank name is required';
-  if (f.upiId && !/^[\w.-]{2,}@[a-zA-Z]{2,}$/.test(f.upiId))
-    errors.upiId = 'Enter a valid UPI id (name@bank)';
+  if (!IFSC_REGEX.test(ifsc)) errors.ifsc = 'Enter a valid IFSC (e.g. SBIN0001234)';
+  if (String(f.bankName || '').trim().length < 2) errors.bankName = 'Bank name is required';
+  if (upiId && !UPI_REGEX.test(upiId)) errors.upiId = 'Enter a valid UPI id (name@bank)';
   return errors;
 }
 
 function BankForm({ society }) {
   const [form, setForm] = useState({ ...blank, ...(society.bankDetails || {}) });
   const [qr, setQr] = useState(null);
+  const [qrPreview, setQrPreview] = useState(null);
+  const [qrError, setQrError] = useState('');
   const [errors, setErrors] = useState({});
   const [apiError, setApiError] = useState('');
   const [saved, setSaved] = useState(false);
-  useEffect(() => setForm({ ...blank, ...(society.bankDetails || {}) }), [society]);
+  const fileRef = useRef(null);
+
+  useEffect(() => {
+    setForm({ ...blank, ...(society.bankDetails || {}) });
+  }, [society]);
+
+  useEffect(() => {
+    if (!qr) {
+      setQrPreview(null);
+      return undefined;
+    }
+    const url = URL.createObjectURL(qr);
+    setQrPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [qr]);
 
   const save = useMutate((fields) => put('/society/bank-details', toFormData(fields)), {
-    invalidate: [['society']],
+    invalidate: [['society'], ['collection']],
     onSuccess: () => {
       setSaved(true);
       setApiError('');
+      setQr(null);
+      setQrError('');
+      if (fileRef.current) fileRef.current.value = '';
     },
     onError: (e) => {
       setSaved(false);
       setApiError(errorMessage(e));
     },
   });
-  const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
+  const set = (key) => (e) => setForm((prev) => ({ ...prev, [key]: e.target.value }));
+
+  const onFileChange = (e) => {
+    const file = e.target.files?.[0] || null;
+    if (!file) {
+      setQr(null);
+      setQrError('');
+      return;
+    }
+    if (!/^image\/(jpeg|jpg|png|webp)$/.test(file.type)) {
+      setQr(null);
+      setQrError('Only JPG, PNG or WEBP images are allowed');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > MAX_QR_BYTES) {
+      setQr(null);
+      setQrError('QR image must be 5 MB or smaller');
+      e.target.value = '';
+      return;
+    }
+    setQrError('');
+    setQr(file);
+  };
 
   const submit = (e) => {
     e.preventDefault();
-    const found = validateBank(form);
+    const cleaned = {
+      accountName: form.accountName.trim(),
+      bankName: form.bankName.trim(),
+      accountNumber: form.accountNumber.replace(/\s+/g, ''),
+      ifsc: form.ifsc.trim().toUpperCase(),
+      upiId: (form.upiId || '').trim(),
+    };
+    const found = validateBank(cleaned);
     setErrors(found);
-    if (Object.keys(found).length) return;
-    save.mutate({ ...form, ifsc: form.ifsc.toUpperCase(), qr });
+    if (Object.keys(found).length || qrError) return;
+    save.mutate({ ...cleaned, qr });
   };
 
   return (
@@ -88,16 +141,32 @@ function BankForm({ society }) {
             onChange={set('upiId')}
           />
           <Field
+            ref={fileRef}
             label="UPI QR code image (optional)"
             type="file"
             accept="image/jpeg,image/png,image/webp"
-            onChange={(e) => setQr(e.target.files[0] || null)}
+            error={qrError}
+            onChange={onFileChange}
           />
         </div>
-        {society.upiQrKey && (
-          <div>
-            <p className="mb-1 text-sm font-semibold text-ink-700">Current QR code</p>
-            <SecureFile fileKey={society.upiQrKey} alt="Society UPI QR code" />
+        {(qrPreview || society.upiQrKey) && (
+          <div className="flex flex-wrap gap-6">
+            {qrPreview && (
+              <div>
+                <p className="mb-1 text-sm font-semibold text-ink-700">Selected QR code preview</p>
+                <img
+                  src={qrPreview}
+                  alt="Selected UPI QR code preview"
+                  className="max-h-72 rounded-xl border border-brand-200 object-contain"
+                />
+              </div>
+            )}
+            {society.upiQrKey && (
+              <div>
+                <p className="mb-1 text-sm font-semibold text-ink-700">Current QR code</p>
+                <SecureFile fileKey={society.upiQrKey} alt="Society UPI QR code" />
+              </div>
+            )}
           </div>
         )}
         <Button type="submit" loading={save.isPending}>

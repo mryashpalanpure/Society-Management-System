@@ -8,10 +8,11 @@ const { mobile } = require('../../src/validators/common');
 const id = '64b000000000000000000001';
 const validResident = {
   societyId: id,
-  buildingId: id,
-  flatId: id,
+  buildingName: 'A1',
+  flatNumber: '101',
   name: 'Asha Rao',
   email: 'Asha@Example.com',
+  username: 'asha_rao',
   password: 'Passw0rd!x',
   mobile: '9876543210',
   family: { headName: 'Asha Rao', members: [] },
@@ -80,11 +81,14 @@ describe('registerResident', () => {
     expect(authV.registerResident.safeParse(make(121)).success).toBe(false);
     expect(authV.registerResident.safeParse(make(-1)).success).toBe(false);
   });
-  it('rejects weak password and bad ids', () => {
+  it('rejects weak password and empty building/flat', () => {
     expect(authV.registerResident.safeParse({ ...validResident, password: 'weak' }).success).toBe(
       false,
     );
-    expect(authV.registerResident.safeParse({ ...validResident, flatId: 'nope' }).success).toBe(
+    expect(authV.registerResident.safeParse({ ...validResident, flatNumber: '' }).success).toBe(
+      false,
+    );
+    expect(authV.registerResident.safeParse({ ...validResident, buildingName: '' }).success).toBe(
       false,
     );
   });
@@ -118,10 +122,8 @@ describe('registerSociety + login', () => {
       }).success,
     ).toBe(false);
   });
-  it('login / otp schemas', () => {
+  it('login and refresh schemas', () => {
     expect(authV.login.safeParse({ login: 'ab', password: 'x' }).success).toBe(false);
-    expect(authV.otpVerify.safeParse({ mobile: '9876543210', code: '12345' }).success).toBe(false);
-    expect(authV.otpVerify.safeParse({ mobile: '9876543210', code: '123456' }).success).toBe(true);
     expect(authV.refresh.safeParse({ refreshToken: 'short' }).success).toBe(false);
   });
 });
@@ -143,21 +145,8 @@ describe('society validators', () => {
       false,
     ); // 8 < 9
     expect(societyV.bankDetails.safeParse({ ...base, upiId: 'nope' }).success).toBe(false);
-  });
-  it('flats: needs numbers or floors+flatsPerFloor', () => {
-    expect(societyV.flats.safeParse({}).success).toBe(false);
-    expect(societyV.flats.safeParse({ floors: 3 }).success).toBe(false);
-    expect(societyV.flats.safeParse({ floors: 3, flatsPerFloor: 4 }).success).toBe(true);
-    expect(societyV.flats.safeParse({ numbers: ['101'] }).success).toBe(true);
-    expect(societyV.flats.safeParse({ floors: 61, flatsPerFloor: 1 }).success).toBe(false);
-  });
-  it('admin status needs reason when rejecting', () => {
-    expect(societyV.adminStatus.safeParse({ status: 'REJECTED' }).success).toBe(false);
-    expect(societyV.adminStatus.safeParse({ status: 'REJECTED', reason: 'fake' }).success).toBe(
-      true,
-    );
-    expect(societyV.adminStatus.safeParse({ status: 'APPROVED' }).success).toBe(true);
-    expect(societyV.adminStatus.safeParse({ status: 'PENDING' }).success).toBe(false);
+    expect(societyV.bankDetails.safeParse({ ...base, upiId: '' }).success).toBe(true);
+    expect(societyV.bankDetails.safeParse({ ...base, upiId: 'society@sbi.in' }).success).toBe(true);
   });
   it('emergency numbers: 10-digit mobile or short code', () => {
     const p = (phone) => societyV.emergencyService.safeParse({ title: 'Ambulance', phone }).success;
@@ -194,16 +183,6 @@ describe('finance validators', () => {
     expect(p('UTR-1234567')).toBe(false);
     expect(financeV.paymentSubmit.parse({ utr: '123456789012' }).method).toBe('UPI');
   });
-  it('payment verify: rejection needs a reason', () => {
-    expect(financeV.paymentVerify.safeParse({ decision: 'REJECTED' }).success).toBe(false);
-    expect(financeV.paymentVerify.safeParse({ decision: 'REJECTED', reason: 'ab' }).success).toBe(
-      false,
-    );
-    expect(
-      financeV.paymentVerify.safeParse({ decision: 'REJECTED', reason: 'Amount mismatch' }).success,
-    ).toBe(true);
-    expect(financeV.paymentVerify.safeParse({ decision: 'APPROVED' }).success).toBe(true);
-  });
   it('report month and expense', () => {
     expect(financeV.reportQuery.safeParse({ month: '2026-11' }).success).toBe(true);
     expect(financeV.reportQuery.safeParse({ month: '2026-1' }).success).toBe(false);
@@ -223,18 +202,6 @@ describe('engagement + member validators', () => {
       'NOTICE',
     );
   });
-  it('poll option count 2..6', () => {
-    const q = (n) =>
-      engageV.poll.safeParse({
-        question: 'Paint colour?',
-        options: Array(n).fill('x'),
-        closesAt: '2030-01-01',
-      }).success;
-    expect(q(1)).toBe(false);
-    expect(q(2)).toBe(true);
-    expect(q(6)).toBe(true);
-    expect(q(7)).toBe(false);
-  });
   it('push subscription shape', () => {
     expect(
       engageV.pushSubscription.safeParse({
@@ -244,11 +211,7 @@ describe('engagement + member validators', () => {
     ).toBe(true);
     expect(engageV.pushSubscription.safeParse({ endpoint: 'nope', keys: {} }).success).toBe(false);
   });
-  it('member review + profile update', () => {
-    expect(memberV.review.safeParse({ decision: 'REJECT' }).success).toBe(false);
-    expect(memberV.review.safeParse({ decision: 'REJECT', reason: 'Not a resident' }).success).toBe(
-      true,
-    );
+  it('profile update', () => {
     expect(memberV.updateProfile.safeParse({}).success).toBe(false);
     expect(memberV.updateProfile.safeParse({ mobile: '9876543210' }).success).toBe(true);
     expect(memberV.listQuery.parse({}).limit).toBe(20);

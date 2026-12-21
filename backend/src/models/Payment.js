@@ -1,9 +1,9 @@
 const { Schema, model } = require('mongoose');
 const tenantPlugin = require('./tenant.plugin');
 
-const PAYMENT_STATUSES = ['PENDING', 'SUBMITTED', 'PAID', 'REJECTED', 'OVERDUE'];
+const PAYMENT_STATUSES = ['PENDING', 'PAID', 'OVERDUE'];
 
-/** One row per (collection, flat): the per-flat "due" that moves through the verification flow. */
+/** One row per (collection, flat): the per-flat "due", marked PAID immediately on submission. */
 const paymentSchema = new Schema(
   {
     collectionId: { type: Schema.Types.ObjectId, ref: 'Collection', required: true },
@@ -17,10 +17,9 @@ const paymentSchema = new Schema(
     utr: { type: String, trim: true, uppercase: true },
     screenshotKey: String,
     submittedAt: Date,
-    verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
-    verifiedAt: Date,
-    rejectionReason: { type: String, maxlength: 300 },
+    verifiedAt: Date, // timestamp when payment was marked PAID
     receiptNo: String,
+    receiptKey: String,
     lastRemindedAt: Date,
   },
   { timestamps: true },

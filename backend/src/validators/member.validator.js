@@ -8,16 +8,6 @@ const listQuery = z.object({
   ...pagination,
 });
 
-const review = z
-  .object({
-    decision: z.enum(['APPROVE', 'REJECT']),
-    reason: z.string().trim().max(300).optional(),
-  })
-  .refine((v) => v.decision !== 'REJECT' || v.reason, {
-    path: ['reason'],
-    message: 'Reason is required to reject',
-  });
-
 const updateProfile = z
   .object({
     mobile: mobile.optional(),
@@ -26,4 +16,4 @@ const updateProfile = z
   })
   .refine((v) => v.mobile || v.family || v.emergencyContact, { message: 'Nothing to update' });
 
-module.exports = { listQuery, review, updateProfile };
+module.exports = { listQuery, updateProfile };

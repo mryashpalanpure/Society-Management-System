@@ -32,14 +32,13 @@ exports.myPayments = asyncHandler(async (req, res) => ok(res, await payments.lis
 exports.submitPayment = asyncHandler(async (req, res) =>
   ok(res, await payments.submit(ctx(req), req.params.id, req.body, req.file)),
 );
-exports.verifyPayment = asyncHandler(async (req, res) =>
-  ok(res, await payments.verify(ctx(req), req.params.id, req.body)),
-);
 exports.receipt = asyncHandler(async (req, res) => {
-  const { buffer, filename } = await payments.receipt(ctx(req), req.params.id);
+  const result = await payments.receipt(ctx(req), req.params.id);
+  if (result.redirectUrl) return res.redirect(result.redirectUrl);
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  return res.send(buffer);
+  res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+  if (result.stream) return result.stream.pipe(res);
+  return res.send(result.buffer);
 });
 
 exports.createExpense = asyncHandler(async (req, res) =>

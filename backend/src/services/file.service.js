@@ -13,9 +13,10 @@ async function open(ctx, key) {
   if (!societyId || societyId !== ctx.societyId || key.split('/').includes('..')) {
     throw AppError.notFound('File not found'); // 404, never reveal that another tenant's file exists
   }
-  if (folder === 'payments' && ctx.user.role !== 'SECRETARY') {
+  if ((folder === 'payments' || folder === 'receipts') && ctx.user.role !== 'SECRETARY') {
+    const field = folder === 'payments' ? 'screenshotKey' : 'receiptKey';
     const own = await paymentRepo.exists(ctx.societyId, {
-      screenshotKey: key,
+      [field]: key,
       flatId: ctx.user.flatId,
     });
     if (!own) throw AppError.notFound('File not found');

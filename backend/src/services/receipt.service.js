@@ -38,10 +38,17 @@ function generateReceiptPdf({ payment, collection, society, building, flat, resi
     doc.moveDown(1.5).fontSize(11);
 
     line(doc, 'Receipt no', payment.receiptNo);
-    line(doc, 'Date', new Date(payment.verifiedAt).toISOString().slice(0, 10));
+    line(
+      doc,
+      'Date',
+      new Date(payment.verifiedAt || payment.submittedAt || Date.now()).toISOString().slice(0, 10),
+    );
+    line(doc, 'Status', 'PAID');
     line(doc, 'Received from', resident?.name);
-    line(doc, 'Flat', `${building?.name}-${flat?.number}`);
-    line(doc, 'Towards', collection.title);
+    if (resident?.email) line(doc, 'Email', resident.email);
+    if (resident?.mobile) line(doc, 'Mobile', resident.mobile);
+    line(doc, 'Flat', `${building?.name || '-'}-${flat?.number || '-'}`);
+    line(doc, 'Towards', collection?.title);
     line(doc, 'Payment method', payment.method);
     line(doc, 'Transaction id (UTR)', payment.utr);
     doc

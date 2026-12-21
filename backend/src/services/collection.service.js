@@ -1,12 +1,20 @@
 const AppError = require('../utils/AppError');
 const { toCsv } = require('../utils/csv');
-const { collectionRepo, paymentRepo, flatRepo, userRepo, societyRepo } = require('../repositories');
+const {
+  collectionRepo,
+  paymentRepo,
+  buildingRepo,
+  flatRepo,
+  userRepo,
+  societyRepo,
+} = require('../repositories');
+const { toId } = require('../repositories/tenant.repository');
 const audit = require('./audit.service');
 const notifications = require('./notification.service');
-const { assertBuildings } = require('./building.service');
+const { normalizeWholeSocietyBuildingIds, appliesToBuilding } = require('./building.service');
 const { idOf } = require('./serializers');
 
-const STATUSES = ['PENDING', 'SUBMITTED', 'PAID', 'REJECTED', 'OVERDUE'];
+const STATUSES = ['PENDING', 'PAID', 'OVERDUE'];
 const PAYMENT_POPULATE = [
   { path: 'flatId', select: 'number' },
   { path: 'buildingId', select: 'name' },
@@ -14,7 +22,7 @@ const PAYMENT_POPULATE = [
 ];
 
 async function create(ctx, body) {
-  const buildingIds = await assertBuildings(ctx.societyId, body.buildingIds);
+  const buildingIds = await normalizeWholeSocietyBuildingIds(ctx.societyId, body.buildingIds);
   const flats = await flatRepo.find(
     ctx.societyId,
     buildingIds.length ? { buildingId: { $in: buildingIds } } : {},
@@ -23,14 +31,16 @@ async function create(ctx, body) {
     },
   );
   if (!flats.length)
-    throw AppError.badRequest('No flats found for the selected buildings. Add flats first.');
+    throw AppError.badRequest(
+      'No registered flats found yet. Residents must register their flat first.',
+    );
 
   const collection = await collectionRepo.create(ctx.societyId, {
     ...body,
     buildingIds,
     createdBy: ctx.user.id,
   });
-  // One payment row per applicable flat: this is the per-flat PENDING/SUBMITTED/PAID... status.
+  // One payment row per applicable flat: this is the per-flat PENDING/PAID/OVERDUE status.
   await paymentRepo.createMany(
     ctx.societyId,
     flats.map((f) => ({
@@ -82,8 +92,41 @@ async function statsByCollection(societyId) {
   return stats;
 }
 
-const myPaymentView = (p) =>
-  p && { _id: p._id, status: p.status, rejectionReason: p.rejectionReason, amount: p.amount };
+const myPaymentView = (p) => p && { _id: p._id, status: p.status, amount: p.amount };
+
+/** Backfills missing payment rows for a flat so newly registered owners see earlier society-wide collections. */
+async function ensureFlatPayments(societyId, buildingId, flatId) {
+  if (!societyId || !buildingId || !flatId) return;
+  const bId = toId(buildingId);
+  const fId = toId(flatId);
+  const [buildings, allCollections] = await Promise.all([
+    buildingRepo.find(societyId, {}, { select: 'createdAt' }),
+    collectionRepo.find(societyId, {}),
+  ]);
+  const targetBuilding = buildings.find((b) => String(b._id) === String(bId));
+  const collections = allCollections.filter((c) => appliesToBuilding(c, buildings, targetBuilding));
+  if (!collections.length) return;
+  const existing = await paymentRepo.find(societyId, { flatId: fId }, { select: 'collectionId' });
+  const have = new Set(existing.map((p) => String(p.collectionId)));
+  const missing = collections.filter((c) => !have.has(String(c._id)));
+  if (!missing.length) return;
+  const now = Date.now();
+  try {
+    await paymentRepo.createMany(
+      societyId,
+      missing.map((c) => ({
+        collectionId: c._id,
+        buildingId: bId,
+        flatId: fId,
+        amount: c.amount,
+        dueDate: c.dueDate,
+        status: new Date(c.dueDate).getTime() < now ? 'OVERDUE' : 'PENDING',
+      })),
+    );
+  } catch (err) {
+    if (err.code !== 11000) throw err;
+  }
+}
 
 async function list(ctx) {
   const collections = await collectionRepo.find(ctx.societyId, {}, { sort: { dueDate: -1 } });
@@ -91,6 +134,7 @@ async function list(ctx) {
     const stats = await statsByCollection(ctx.societyId);
     return collections.map((c) => ({ ...c, stats: stats.get(String(c._id)) || null }));
   }
+  await ensureFlatPayments(ctx.societyId, ctx.user.buildingId, ctx.user.flatId);
   const mine = await paymentRepo.find(ctx.societyId, { flatId: ctx.user.flatId });
   const byCollection = new Map(mine.map((p) => [String(p.collectionId), p]));
   return collections
@@ -108,9 +152,10 @@ async function get(ctx, id) {
   if (ctx.user.role === 'SECRETARY') {
     result.stats = (await statsByCollection(ctx.societyId)).get(String(collection._id)) || null;
   } else {
+    await ensureFlatPayments(ctx.societyId, ctx.user.buildingId, ctx.user.flatId);
     const mine = await paymentRepo.findOne(ctx.societyId, {
       collectionId: id,
-      flatId: ctx.user.flatId,
+      flatId: toId(ctx.user.flatId),
     });
     if (!mine) throw AppError.notFound('Collection not found'); // not applicable to this flat
     result.myPayment = myPaymentView(mine);
@@ -153,7 +198,7 @@ async function exportCsv(ctx, id) {
     { header: 'Method', value: (r) => r.method },
     { header: 'UTR', value: (r) => r.utr },
     { header: 'Submitted at', value: (r) => r.submittedAt },
-    { header: 'Verified at', value: (r) => r.verifiedAt },
+    { header: 'Paid at', value: (r) => r.verifiedAt },
   ]);
   await audit.record(ctx, 'COLLECTION_EXPORTED', 'Collection', collection._id);
   return { csv, filename: `${collection.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.csv` };
@@ -162,10 +207,7 @@ async function exportCsv(ctx, id) {
 /** Flats that still owe money past the due date, grouped per flat with the resident's contact. */
 async function defaulters(ctx, now = new Date()) {
   const filter = {
-    $or: [
-      { status: 'OVERDUE' },
-      { status: { $in: ['PENDING', 'REJECTED'] }, dueDate: { $lt: now } },
-    ],
+    $or: [{ status: 'OVERDUE' }, { status: 'PENDING', dueDate: { $lt: now } }],
   };
   const payments = await paymentRepo.find(ctx.societyId, filter, {
     populate: [
@@ -208,4 +250,4 @@ async function defaulters(ctx, now = new Date()) {
   return [...byFlat.values()].sort((a, b) => b.totalDue - a.totalDue);
 }
 
-module.exports = { create, list, get, listPayments, exportCsv, defaulters };
+module.exports = { create, list, get, listPayments, exportCsv, defaulters, ensureFlatPayments };

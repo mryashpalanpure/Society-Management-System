@@ -6,7 +6,6 @@ const { ctx } = require('../utils/context');
 const announcements = require('../services/announcement.service');
 const notifications = require('../services/notification.service');
 const complaints = require('../services/complaint.service');
-const polls = require('../services/poll.service');
 const audit = require('../services/audit.service');
 const files = require('../services/file.service');
 
@@ -54,14 +53,6 @@ exports.complaintStatus = asyncHandler(async (req, res) =>
 );
 exports.complaintComment = asyncHandler(async (req, res) =>
   ok(res, await complaints.addComment(ctx(req), req.params.id, req.body)),
-);
-
-exports.createPoll = asyncHandler(async (req, res) =>
-  created(res, await polls.create(ctx(req), req.body)),
-);
-exports.listPolls = asyncHandler(async (req, res) => ok(res, await polls.list(ctx(req))));
-exports.vote = asyncHandler(async (req, res) =>
-  ok(res, await polls.vote(ctx(req), req.params.id, req.body)),
 );
 
 exports.auditLogs = asyncHandler(async (req, res) => {

@@ -28,7 +28,7 @@ module.exports = {
       post: op('Register a society + secretary', { tag: 'Auth', secured: false }),
     },
     '/auth/register': {
-      post: op('Register a resident (needs secretary approval)', { tag: 'Auth', secured: false }),
+      post: op('Register a resident (activated immediately)', { tag: 'Auth', secured: false }),
     },
     '/auth/login': {
       post: op('Login with email/username + password', { tag: 'Auth', secured: false }),
@@ -36,30 +36,14 @@ module.exports = {
     '/auth/refresh': { post: op('Rotate refresh token', { tag: 'Auth', secured: false }) },
     '/auth/logout': { post: op('Revoke refresh token', { tag: 'Auth', secured: false }) },
     '/auth/me': { get: op('Current user', { tag: 'Auth' }) },
-    '/auth/otp/send': { post: op('Send mobile OTP', { tag: 'Auth', secured: false }) },
-    '/auth/otp/verify': { post: op('Verify mobile OTP', { tag: 'Auth', secured: false }) },
-    '/public/societies': { get: op('Approved societies', { tag: 'Public', secured: false }) },
-    '/public/societies/{societyId}/buildings': {
-      get: op('Buildings of a society', { tag: 'Public', secured: false }),
-    },
-    '/public/societies/{societyId}/buildings/{buildingId}/flats': {
-      get: op('Flats with occupancy', { tag: 'Public', secured: false }),
-    },
+    '/public/societies': { get: op('Registered societies', { tag: 'Public', secured: false }) },
     '/admin/societies': { get: op('List societies', { tag: 'Admin', roles: 'PLATFORM_ADMIN' }) },
-    '/admin/societies/{id}/status': {
-      patch: op('Approve / reject society', { tag: 'Admin', roles: 'PLATFORM_ADMIN' }),
-    },
     '/society': { get: op('My society', { tag: 'Society' }) },
     '/society/bank-details': {
       put: op('Bank details + UPI QR (multipart)', { tag: 'Society', roles: 'SECRETARY' }),
     },
     '/buildings': {
       get: op('Buildings', { tag: 'Buildings' }),
-      post: op('Create building', { tag: 'Buildings', roles: 'SECRETARY' }),
-    },
-    '/buildings/{id}/flats': {
-      get: op('Flats', { tag: 'Buildings', roles: 'SECRETARY' }),
-      post: op('Add flats (bulk)', { tag: 'Buildings', roles: 'SECRETARY' }),
     },
     '/members': {
       get: op('Directory (full for secretary, limited for members)', { tag: 'Members' }),
@@ -68,12 +52,12 @@ module.exports = {
       patch: op('Update own family / contacts', { tag: 'Members', roles: 'MEMBER' }),
     },
     '/members/{id}': { get: op('Member detail', { tag: 'Members', roles: 'SECRETARY' }) },
-    '/members/{id}/review': {
-      patch: op('Approve / reject member', { tag: 'Members', roles: 'SECRETARY' }),
-    },
     '/emergency': {
       get: op('Emergency directory', { tag: 'Emergency' }),
       post: op('Add emergency number', { tag: 'Emergency', roles: 'SECRETARY' }),
+    },
+    '/emergency/contacts': {
+      get: op('Resident emergency contacts shared across the society', { tag: 'Emergency' }),
     },
     '/collections': {
       get: op('Collections', { tag: 'Collections' }),
@@ -91,10 +75,10 @@ module.exports = {
     },
     '/payments/mine': { get: op('My flat payments', { tag: 'Payments', roles: 'MEMBER' }) },
     '/payments/{id}/submit': {
-      post: op('Submit UTR + screenshot (multipart)', { tag: 'Payments', roles: 'MEMBER' }),
-    },
-    '/payments/{id}/verify': {
-      patch: op('Approve / reject payment', { tag: 'Payments', roles: 'SECRETARY' }),
+      post: op('Submit payment proof (marks PAID and generates receipt)', {
+        tag: 'Payments',
+        roles: 'MEMBER',
+      }),
     },
     '/payments/{id}/receipt': { get: op('PDF receipt', { tag: 'Payments' }) },
     '/expenses': {
@@ -111,11 +95,6 @@ module.exports = {
       get: op('Complaints', { tag: 'Complaints' }),
       post: op('Raise complaint', { tag: 'Complaints', roles: 'MEMBER' }),
     },
-    '/polls': {
-      get: op('Polls with results', { tag: 'Polls' }),
-      post: op('Create poll', { tag: 'Polls', roles: 'SECRETARY' }),
-    },
-    '/polls/{id}/vote': { post: op('Vote once', { tag: 'Polls' }) },
     '/audit-logs': { get: op('Audit log', { tag: 'Audit', roles: 'SECRETARY' }) },
     '/files/{key}': { get: op('Download a tenant file', { tag: 'Files' }) },
   },

@@ -30,15 +30,14 @@ async function login(identifier, password = PASSWORD) {
 
 const auth = (token) => ({ Authorization: `Bearer ${token}` });
 
-/** A tenant with approved status, one secretary, buildings A1/A2 with flats 101/102 each. */
-async function makeSociety({ status = 'APPROVED', name } = {}) {
+/** A registered tenant with one secretary, buildings A1/A2 with flats 101/102 each. */
+async function makeSociety({ name } = {}) {
   const n = nextId();
   const society = await Society.create({
     name: name || `Society ${n}`,
     address: '12 Main Road',
     city: 'Pune',
     secretary: { name: `Secretary ${n}`, email: `sec${n}@example.com`, mobile: mobileOf(n) },
-    status,
   });
   const secretary = await User.create({
     role: 'SECRETARY',
@@ -64,8 +63,8 @@ async function makeSociety({ status = 'APPROVED', name } = {}) {
       })),
     );
   }
-  const session = status === 'APPROVED' ? await login(secretary.email) : null;
-  return { society, secretary, buildings, flats, token: session?.accessToken, session };
+  const session = await login(secretary.email);
+  return { society, secretary, buildings, flats, token: session.accessToken, session };
 }
 
 async function makeMember(s, { building = 'A1', flatIndex = 0, status = 'ACTIVE' } = {}) {
@@ -105,10 +104,11 @@ function residentPayload(s, overrides = {}) {
   const n = nextId();
   return {
     societyId: String(s.society._id),
-    buildingId: String(s.buildings.A1._id),
-    flatId: String(s.flats.A1[0]._id),
+    buildingName: 'A1',
+    flatNumber: '101',
     name: 'New Resident',
     email: `new${n}@example.com`,
+    username: `resident_${n}`,
     password: PASSWORD,
     mobile: mobileOf(n, 9),
     family: { headName: 'New Resident', members: [{ name: 'Kid', age: 5, relation: 'Daughter' }] },

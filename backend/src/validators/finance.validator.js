@@ -18,18 +18,8 @@ const paymentSubmit = z.object({
   method: z.enum(['UPI', 'BANK_TRANSFER', 'CASH', 'CHEQUE', 'OTHER']).default('UPI'),
 });
 
-const paymentVerify = z
-  .object({
-    decision: z.enum(['APPROVED', 'REJECTED']),
-    reason: z.string().trim().min(3).max(300).optional(),
-  })
-  .refine((v) => v.decision !== 'REJECTED' || v.reason, {
-    path: ['reason'],
-    message: 'Reason is required to reject',
-  });
-
 const paymentListQuery = z.object({
-  status: z.enum(['PENDING', 'SUBMITTED', 'PAID', 'REJECTED', 'OVERDUE']).optional(),
+  status: z.enum(['PENDING', 'PAID', 'OVERDUE']).optional(),
 });
 
 const expense = z.object({
@@ -47,7 +37,6 @@ const collectionIdParam = z.object({ id: objectId });
 module.exports = {
   collection,
   paymentSubmit,
-  paymentVerify,
   paymentListQuery,
   expense,
   expenseQuery,

@@ -4,7 +4,6 @@ module.exports = {
   Flat: require('./Flat'),
   User: require('./User'),
   RefreshToken: require('./RefreshToken'),
-  Otp: require('./Otp'),
   Collection: require('./Collection'),
   Payment: require('./Payment'),
   Expense: require('./Expense'),
@@ -12,8 +11,6 @@ module.exports = {
   Notification: require('./Notification'),
   PushSubscription: require('./PushSubscription'),
   Complaint: require('./Complaint'),
-  Poll: require('./Poll'),
-  PollVote: require('./PollVote'),
   EmergencyService: require('./EmergencyService'),
   AuditLog: require('./AuditLog'),
 };

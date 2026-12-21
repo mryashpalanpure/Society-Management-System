@@ -1,5 +1,8 @@
+const path = require('path');
 const env = require('../config/env');
 const LocalStorage = require('./local.storage');
+
+const BACKEND_ROOT = path.resolve(__dirname, '../..');
 
 const MIME_EXT = {
   'image/jpeg': '.jpg',
@@ -17,7 +20,10 @@ function getStorage() {
       const S3Storage = require('./s3.storage');
       instance = new S3Storage();
     } else {
-      instance = new LocalStorage(env.UPLOAD_DIR);
+      const uploadDir = path.isAbsolute(env.UPLOAD_DIR)
+        ? env.UPLOAD_DIR
+        : path.resolve(BACKEND_ROOT, env.UPLOAD_DIR);
+      instance = new LocalStorage(uploadDir);
     }
   }
   return instance;

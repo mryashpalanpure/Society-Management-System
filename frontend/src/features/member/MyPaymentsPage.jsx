@@ -73,8 +73,8 @@ export function PayPanel({ payment, onDone }) {
   const submit = useMutate(
     (fields) => post(`/payments/${payment._id}/submit`, toFormData(fields)),
     {
-      invalidate: [['my-payments']],
-      onSuccess: onDone,
+      invalidate: [['my-payments'], ['collections'], ['collection']],
+      onSuccess: (updated) => onDone?.(updated),
       onError: (e) => setApiError(errorMessage(e)),
     },
   );
@@ -120,7 +120,7 @@ export function PayPanel({ payment, onDone }) {
           onChange={(e) => setFile(e.target.files[0] || null)}
         />
         <Button type="submit" loading={submit.isPending}>
-          Submit for verification
+          Pay &amp; get receipt
         </Button>
       </form>
     </div>
@@ -129,49 +129,69 @@ export function PayPanel({ payment, onDone }) {
 
 function PaymentCard({ payment }) {
   const [open, setOpen] = useState(false);
+  const [paidInfo, setPaidInfo] = useState(null);
   const [error, setError] = useState('');
-  const canPay = ['PENDING', 'OVERDUE', 'REJECTED'].includes(payment.status);
+  const effectiveStatus = paidInfo?.status || payment.status;
+  const effectiveReceiptNo = paidInfo?.receiptNo || payment.receiptNo;
+  const effectiveUtr = paidInfo?.utr || payment.utr;
+  const canPay = ['PENDING', 'OVERDUE'].includes(effectiveStatus);
   const receipt = () =>
-    downloadFile(`/payments/${payment._id}/receipt`, 'receipt.pdf').catch((e) =>
-      setError(errorMessage(e)),
-    );
+    downloadFile(
+      `/payments/${payment._id}/receipt`,
+      `${effectiveReceiptNo || 'receipt'}.pdf`,
+    ).catch((e) => setError(errorMessage(e)));
 
   return (
     <Card>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="text-lg font-bold">{payment.collectionId?.title}</h3>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h3 className="text-lg font-bold text-ink-900">{payment.collectionId?.title}</h3>
           <p className="text-sm text-ink-500">Due {formatDate(payment.dueDate)}</p>
         </div>
-        <div className="text-right">
-          <p className="font-display text-xl font-extrabold">{formatINR(payment.amount)}</p>
-          <StatusBadge status={payment.status} />
+        <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-end sm:gap-1">
+          <p className="font-display text-xl font-extrabold tabular-nums text-ink-900">
+            {formatINR(payment.amount)}
+          </p>
+          <StatusBadge status={effectiveStatus} />
         </div>
       </div>
-      {payment.status === 'REJECTED' && (
-        <p className="mt-3 rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700">
-          Rejected: {payment.rejectionReason}. Please pay again or fix the proof and resubmit.
+      {paidInfo && (
+        <p
+          role="status"
+          className="mt-3 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800"
+        >
+          Payment completed! Receipt {effectiveReceiptNo} is ready to download.
         </p>
       )}
-      {payment.status === 'SUBMITTED' && (
-        <p className="mt-3 text-sm text-sky-800">
-          Submitted - waiting for the secretary to verify (UTR {payment.utr}).
+      {!paidInfo && effectiveStatus === 'PAID' && (effectiveReceiptNo || effectiveUtr) && (
+        <p className="mt-2 text-xs text-ink-500">
+          {effectiveUtr ? `UTR ${effectiveUtr}` : ''}
+          {effectiveUtr && effectiveReceiptNo ? ' · ' : ''}
+          {effectiveReceiptNo ? `Receipt ${effectiveReceiptNo}` : ''}
         </p>
       )}
       <FormError error={error} />
       <div className="mt-4 flex flex-wrap gap-2">
         {canPay && (
           <Button aria-expanded={open} onClick={() => setOpen(!open)}>
-            {payment.status === 'REJECTED' ? 'Resubmit payment' : 'Pay now'}
+            Pay now
           </Button>
         )}
-        {payment.status === 'PAID' && (
+        {effectiveStatus === 'PAID' && (
           <Button variant="accent" onClick={receipt}>
             Download receipt
           </Button>
         )}
       </div>
-      {open && canPay && <PayPanel payment={payment} onDone={() => setOpen(false)} />}
+      {open && canPay && (
+        <PayPanel
+          payment={payment}
+          onDone={(updated) => {
+            setPaidInfo(updated || { status: 'PAID' });
+            setOpen(false);
+          }}
+        />
+      )}
     </Card>
   );
 }

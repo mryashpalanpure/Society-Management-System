@@ -34,10 +34,7 @@ export default function LoginPage() {
   };
 
   return (
-    <AuthShell
-      title="Welcome back"
-      subtitle="Residents sign in with email, secretaries with username."
-    >
+    <AuthShell title="Welcome back" subtitle="Sign in with your email or username.">
       <form onSubmit={submit} className="space-y-4" noValidate>
         <FormError error={error} />
         <Field

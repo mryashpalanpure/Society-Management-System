@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { errorMessage, patch } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { familyPayload, hasErrors, validateFamilyForm } from '../../lib/validation';
@@ -7,6 +8,7 @@ import { Button, Card, FormError, PageHeader } from '../../components/ui';
 
 export default function ProfilePage() {
   const { user, refresh } = useAuth();
+  const queryClient = useQueryClient();
   const [values, setValues] = useState(() => valuesFromUser(user));
   const [errors, setErrors] = useState({});
   const [apiError, setApiError] = useState('');
@@ -23,6 +25,10 @@ export default function ProfilePage() {
     setApiError('');
     try {
       await patch('/members/me', familyPayload(values));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['members'] }),
+        queryClient.invalidateQueries({ queryKey: ['emergency'] }),
+      ]);
       await refresh();
       setSaved(true);
     } catch (err) {
@@ -36,8 +42,27 @@ export default function ProfilePage() {
     <>
       <PageHeader
         title="My family"
-        subtitle="Keep your family and emergency contact up to date - your secretary may need them in an emergency."
+        subtitle="Keep your family and emergency contact up to date - visible to your society members and secretary in an emergency."
       />
+      {(user?.username || user?.email) && (
+        <Card className="mb-6">
+          <h2 className="mb-2 text-lg font-bold">Account details</h2>
+          <dl className="grid gap-3 text-sm sm:grid-cols-2">
+            {user?.username && (
+              <div>
+                <dt className="font-semibold text-ink-500">Username</dt>
+                <dd>{user.username}</dd>
+              </div>
+            )}
+            {user?.email && (
+              <div>
+                <dt className="font-semibold text-ink-500">Email</dt>
+                <dd>{user.email}</dd>
+              </div>
+            )}
+          </dl>
+        </Card>
+      )}
       <Card>
         <form onSubmit={submit} noValidate className="space-y-6">
           <FormError error={apiError} />

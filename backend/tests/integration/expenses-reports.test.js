@@ -183,7 +183,7 @@ describe('monthly transparency report', () => {
     await makeCollection(s, { amount: 1000 });
     await Payment.updateMany(
       { societyId: s.society._id },
-      { status: 'SUBMITTED', verifiedAt: new Date() },
+      { status: 'PENDING', verifiedAt: new Date() },
     );
     const month = new Date().toISOString().slice(0, 7);
     const res = await api().get(`/api/v1/reports/monthly?month=${month}`).set(auth(s.token));

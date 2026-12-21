@@ -1,10 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { get, post, tokenStore } from '../lib/api';
 
 export const AuthContext = createContext(null);
 
 /** Holds the signed-in user (+ society, building, flat) and exposes login / logout. */
 export function AuthProvider({ children }) {
+  const queryClient = useContext(QueryClientContext);
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(Boolean(tokenStore.get()));
 
@@ -18,19 +20,23 @@ export function AuthProvider({ children }) {
     const tokens = tokenStore.get();
     tokenStore.clear();
     setSession(null);
+    queryClient?.clear();
     if (tokens?.refreshToken)
       await post('/auth/logout', { refreshToken: tokens.refreshToken }).catch(() => undefined);
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     if (!tokenStore.get()) return undefined;
     loadMe()
       .catch(() => tokenStore.clear())
       .finally(() => setLoading(false));
-    const onForcedLogout = () => setSession(null);
+    const onForcedLogout = () => {
+      queryClient?.clear();
+      setSession(null);
+    };
     window.addEventListener('societyhub:logout', onForcedLogout);
     return () => window.removeEventListener('societyhub:logout', onForcedLogout);
-  }, [loadMe]);
+  }, [loadMe, queryClient]);
 
   const login = useCallback(
     async (identifier, password) => {
@@ -38,10 +44,11 @@ export function AuthProvider({ children }) {
         login: identifier,
         password,
       });
+      queryClient?.clear();
       tokenStore.set({ accessToken, refreshToken });
       return loadMe();
     },
-    [loadMe],
+    [loadMe, queryClient],
   );
 
   const value = useMemo(

@@ -1,8 +1,6 @@
 const AppError = require('../utils/AppError');
 const { userRepo } = require('../repositories');
 const { parsePagination, pageMeta } = require('../utils/pagination');
-const audit = require('./audit.service');
-const notifications = require('./notification.service');
 
 const POPULATE = [
   { path: 'buildingId', select: 'name' },
@@ -58,33 +56,6 @@ async function getById(ctx, id) {
   return shape(user);
 }
 
-async function review(ctx, id, { decision, reason }) {
-  const member = await userRepo.findById(ctx.societyId, id);
-  if (!member || member.role !== 'MEMBER') throw AppError.notFound('Member not found');
-  if (member.status !== 'PENDING')
-    throw AppError.conflict('This member was already reviewed', 'ALREADY_REVIEWED');
-
-  const approve = decision === 'APPROVE';
-  const update = approve
-    ? {
-        $set: { status: 'ACTIVE', approvedBy: ctx.user.id, approvedAt: new Date() },
-        $unset: { rejectionReason: 1 },
-      }
-    : { $set: { status: 'REJECTED', rejectionReason: reason } };
-  const updated = await userRepo.updateById(ctx.societyId, id, update);
-
-  await audit.record(ctx, approve ? 'MEMBER_APPROVED' : 'MEMBER_REJECTED', 'User', member._id, {
-    reason,
-  });
-  await notifications.fanOut(ctx.societyId, [member], {
-    title: approve ? 'Your registration is approved' : 'Your registration was rejected',
-    body: approve ? 'You can now log in to SocietyHub.' : `Reason: ${reason}`,
-    type: 'MEMBER',
-    refId: member._id,
-  });
-  return updated;
-}
-
 async function updateOwnProfile(ctx, body) {
   const current = await userRepo.findByIdOrFail(ctx.societyId, ctx.user.id, 'User');
   const set = {};
@@ -97,4 +68,4 @@ async function updateOwnProfile(ctx, body) {
   return userRepo.updateById(ctx.societyId, ctx.user.id, { $set: set });
 }
 
-module.exports = { list, getById, review, updateOwnProfile, shape };
+module.exports = { list, getById, updateOwnProfile, shape };

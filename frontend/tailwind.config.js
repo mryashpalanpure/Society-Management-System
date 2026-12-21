@@ -29,7 +29,11 @@ export default {
           50: '#f4f7f6',
         },
       },
-      boxShadow: { card: '0 1px 2px rgba(15,60,56,.06), 0 4px 14px rgba(15,60,56,.05)' },
+      boxShadow: {
+        card: '0 1px 2px rgba(10,52,49,.05), 0 4px 12px rgba(10,52,49,.04)',
+        'card-hover': '0 4px 16px rgba(10,52,49,.09)',
+        dropdown: '0 10px 30px -5px rgba(10,52,49,.16), 0 4px 10px -2px rgba(10,52,49,.08)',
+      },
     },
   },
   plugins: [],

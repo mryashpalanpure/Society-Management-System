@@ -43,12 +43,18 @@ export default function DefaultersPage() {
                 </div>
                 <ul className="mt-3 divide-y divide-ink-100 text-sm">
                   {d.items.map((item) => (
-                    <li key={item.paymentId} className="flex items-center justify-between py-2">
-                      <span>
+                    <li
+                      key={item.paymentId}
+                      className="flex flex-col gap-1.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <span className="text-ink-700">
                         {item.collection} · due {formatDate(item.dueDate)}
                       </span>
                       <span className="flex items-center gap-3">
-                        {formatINR(item.amount)} <StatusBadge status={item.status} />
+                        <strong className="tabular-nums text-ink-900">
+                          {formatINR(item.amount)}
+                        </strong>
+                        <StatusBadge status={item.status} />
                       </span>
                     </li>
                   ))}

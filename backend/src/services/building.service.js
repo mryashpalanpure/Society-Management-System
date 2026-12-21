@@ -1,16 +1,7 @@
 const AppError = require('../utils/AppError');
-const { buildingRepo, flatRepo, userRepo, societyRepo } = require('../repositories');
-const audit = require('./audit.service');
+const { buildingRepo, flatRepo } = require('../repositories');
 
-/** Flat numbers like 101,102,... 201,202 (floor * 100 + index). */
-function generateFlatNumbers(floors, flatsPerFloor) {
-  const numbers = [];
-  for (let floor = 1; floor <= floors; floor += 1) {
-    for (let i = 1; i <= flatsPerFloor; i += 1)
-      numbers.push(`${floor}${String(i).padStart(2, '0')}`);
-  }
-  return numbers;
-}
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Throws unless every id is a building of this society (stops cross-tenant id injection). */
 async function assertBuildings(societyId, buildingIds = []) {
@@ -19,6 +10,44 @@ async function assertBuildings(societyId, buildingIds = []) {
   const count = await buildingRepo.count(societyId, { _id: { $in: unique } });
   if (count !== unique.length) throw AppError.badRequest('One or more buildings are invalid');
   return unique;
+}
+
+/**
+ * Validates buildingIds and normalizes "all currently existing buildings selected" to `[]`
+ * (whole society), so future buildings added during resident registration are included automatically.
+ */
+async function normalizeWholeSocietyBuildingIds(societyId, buildingIds = []) {
+  const unique = await assertBuildings(societyId, buildingIds);
+  if (!unique.length) return unique;
+  const totalBuildings = await buildingRepo.count(societyId, {});
+  return unique.length === totalBuildings ? [] : unique;
+}
+
+/**
+ * Returns true when a doc with `buildingIds` applies to `targetBuilding`.
+ * Handles both explicit whole-society docs (`[]`/missing/null) and legacy docs created when
+ * the secretary checked every building that existed before `targetBuilding` was created.
+ */
+function appliesToBuilding(doc, buildings, targetBuilding) {
+  const ids = Array.isArray(doc.buildingIds) ? doc.buildingIds.map(String) : [];
+  if (!ids.length) return true;
+  if (!targetBuilding) return false;
+  if (ids.includes(String(targetBuilding._id))) return true;
+
+  const docCreatedAt = doc.createdAt ? new Date(doc.createdAt).getTime() : null;
+  const targetCreatedAt = targetBuilding.createdAt
+    ? new Date(targetBuilding.createdAt).getTime()
+    : null;
+  if (docCreatedAt === null || targetCreatedAt === null || targetCreatedAt <= docCreatedAt) {
+    return false;
+  }
+
+  const existedAtDocCreation = buildings.filter(
+    (b) => b.createdAt && new Date(b.createdAt).getTime() <= docCreatedAt,
+  );
+  if (!existedAtDocCreation.length) return false;
+  const idSet = new Set(ids);
+  return existedAtDocCreation.every((b) => idSet.has(String(b._id)));
 }
 
 async function list(ctx) {
@@ -30,79 +59,42 @@ async function list(ctx) {
   return buildings.map((b) => ({ ...b, flatCount: byId.get(String(b._id)) || 0 }));
 }
 
-async function create(ctx, body) {
-  const building = await buildingRepo.create(ctx.societyId, body);
-  await audit.record(ctx, 'BUILDING_CREATED', 'Building', building._id, { name: building.name });
+async function findOrCreateBuilding(societyId, rawName) {
+  const name = rawName.trim();
+  const filter = { name: { $regex: `^${escapeRegex(name)}$`, $options: 'i' } };
+  let building = await buildingRepo.findOne(societyId, filter);
+  if (!building) {
+    try {
+      building = await buildingRepo.create(societyId, { name });
+    } catch (err) {
+      if (err.code !== 11000) throw err;
+      building = await buildingRepo.findOne(societyId, filter);
+    }
+  }
   return building;
 }
 
-async function addFlats(ctx, buildingId, body) {
-  const building = await buildingRepo.findByIdOrFail(ctx.societyId, buildingId, 'Building');
-  const wanted = [...new Set(body.numbers || generateFlatNumbers(body.floors, body.flatsPerFloor))];
-  const existing = await flatRepo.find(ctx.societyId, { buildingId }, { select: 'number' });
-  const taken = new Set(existing.map((f) => f.number));
-  const fresh = wanted.filter((n) => !taken.has(n));
-  if (fresh.length) {
-    await flatRepo.createMany(
-      ctx.societyId,
-      fresh.map((number) => ({
-        buildingId,
-        number,
-        floor: Number.parseInt(number.slice(0, -2), 10) || 0,
-      })),
-    );
+async function findOrCreateFlat(societyId, buildingId, rawNumber) {
+  const number = rawNumber.trim();
+  const filter = { buildingId, number: { $regex: `^${escapeRegex(number)}$`, $options: 'i' } };
+  let flat = await flatRepo.findOne(societyId, filter);
+  if (!flat) {
+    const floor = /^\d{3,}$/.test(number) ? Number.parseInt(number.slice(0, -2), 10) : 0;
+    try {
+      flat = await flatRepo.create(societyId, { buildingId, number, floor });
+    } catch (err) {
+      if (err.code !== 11000) throw err;
+      flat = await flatRepo.findOne(societyId, filter);
+    }
   }
-  await audit.record(ctx, 'FLATS_ADDED', 'Building', building._id, { added: fresh.length });
-  return { added: fresh.length, skipped: wanted.length - fresh.length };
-}
-
-async function flatsWithOccupancy(societyId, buildingId) {
-  const [flats, residents] = await Promise.all([
-    flatRepo.find(societyId, { buildingId }, { sort: { number: 1 } }),
-    userRepo.find(
-      societyId,
-      { buildingId, role: 'MEMBER', status: { $in: ['PENDING', 'ACTIVE'] } },
-      { select: 'flatId' },
-    ),
-  ]);
-  const occupied = new Set(residents.map((r) => String(r.flatId)));
-  return flats.map((f) => ({
-    _id: f._id,
-    number: f.number,
-    floor: f.floor,
-    occupied: occupied.has(String(f._id)),
-  }));
-}
-
-async function listFlats(ctx, buildingId) {
-  await buildingRepo.findByIdOrFail(ctx.societyId, buildingId, 'Building');
-  return flatsWithOccupancy(ctx.societyId, buildingId);
-}
-
-/* ---- Public (registration dropdowns). Only expose approved societies. ---- */
-async function assertApproved(societyId) {
-  const society = await societyRepo.findById(societyId);
-  if (!society || society.status !== 'APPROVED') throw AppError.notFound('Society not found');
-}
-
-async function publicBuildings(societyId) {
-  await assertApproved(societyId);
-  return buildingRepo.find(societyId, {}, { sort: { name: 1 }, select: 'name' });
-}
-
-async function publicFlats(societyId, buildingId) {
-  await assertApproved(societyId);
-  await buildingRepo.findByIdOrFail(societyId, buildingId, 'Building');
-  return flatsWithOccupancy(societyId, buildingId);
+  return flat;
 }
 
 module.exports = {
-  generateFlatNumbers,
   assertBuildings,
+  normalizeWholeSocietyBuildingIds,
+  appliesToBuilding,
   list,
-  create,
-  addFlats,
-  listFlats,
-  publicBuildings,
-  publicFlats,
+  findOrCreateBuilding,
+  findOrCreateFlat,
 };

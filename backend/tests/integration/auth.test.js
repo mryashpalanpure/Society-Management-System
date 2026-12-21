@@ -10,7 +10,6 @@ const {
   nextId,
 } = require('../helpers/factories');
 const { sendMail } = require('../../src/utils/mailer');
-const { sendSms } = require('../../src/utils/sms');
 const { User, Notification, RefreshToken, Society } = require('../../src/models');
 
 const societyBody = (n = nextId()) => ({
@@ -25,24 +24,32 @@ const societyBody = (n = nextId()) => ({
 });
 
 describe('POST /auth/register-society', () => {
-  it('registers a PENDING society with its secretary and never leaks the password hash', async () => {
+  it('registers a society immediately with its secretary and never leaks the password hash', async () => {
     const res = await api().post('/api/v1/auth/register-society').send(societyBody());
     expect(res.status).toBe(201);
     expect(res.body.success).toBe(true);
-    expect(res.body.data.society.status).toBe('PENDING');
+    expect(res.body.data.society.status).toBeUndefined();
     expect(res.body.data.secretary.role).toBe('SECRETARY');
     expect(res.body.data.secretary.passwordHash).toBeUndefined();
     expect(JSON.stringify(res.body)).not.toMatch(/passwordHash|\$2[aby]\$/);
+
+    const list = await api().get('/api/v1/public/societies');
+    expect(list.body.data.map((s) => s._id)).toContain(res.body.data.society._id);
   });
 
-  it('blocks secretary login until the platform admin approves the society', async () => {
+  it('allows the secretary to log in immediately after registering', async () => {
     const body = societyBody();
-    await api().post('/api/v1/auth/register-society').send(body);
+    const reg = await api().post('/api/v1/auth/register-society').send(body);
+    expect(reg.status).toBe(201);
     const res = await api()
       .post('/api/v1/auth/login')
       .send({ login: body.secretary.username, password: PASSWORD });
-    expect(res.status).toBe(403);
-    expect(res.body.error.code).toBe('SOCIETY_NOT_APPROVED');
+    expect(res.status).toBe(200);
+    expect(res.body.data.accessToken).toBeTruthy();
+
+    const admin = await makeAdmin();
+    const adminList = await api().get('/api/v1/admin/societies').set(auth(admin.token));
+    expect(adminList.body.data.map((s) => s._id)).toContain(reg.body.data.society._id);
   });
 
   it('rejects duplicate secretary email / username', async () => {
@@ -124,11 +131,7 @@ describe('POST /auth/login', () => {
     expect(wrong.body.error).toEqual(unknown.body.error);
   });
 
-  it.each([
-    ['PENDING', 'ACCOUNT_PENDING'],
-    ['REJECTED', 'ACCOUNT_REJECTED'],
-    ['SUSPENDED', 'ACCOUNT_SUSPENDED'],
-  ])('refuses a %s member', async (status, code) => {
+  it.each([['SUSPENDED', 'ACCOUNT_SUSPENDED']])('refuses a %s member', async (status, code) => {
     const s = await makeSociety();
     const m = await makeMember(s, { status });
     const res = await api()
@@ -276,157 +279,132 @@ describe('GET /auth/me + access token handling', () => {
   });
 });
 
-describe('mobile OTP', () => {
-  it('sends, verifies and returns a proof token; code is single use', async () => {
-    const send = await api().post('/api/v1/auth/otp/send').send({ mobile: '9876500001' });
-    expect(send.status).toBe(200);
-    expect(send.body.data.devOtp).toMatch(/^\d{6}$/);
-    expect(sendSms).toHaveBeenCalledTimes(1);
-
-    const wrong = await api()
-      .post('/api/v1/auth/otp/verify')
-      .send({
-        mobile: '9876500001',
-        code: '000000' === send.body.data.devOtp ? '111111' : '000000',
-      });
-    expect(wrong.status).toBe(400);
-    expect(wrong.body.error.code).toBe('OTP_INVALID');
-
-    const good = await api()
-      .post('/api/v1/auth/otp/verify')
-      .send({ mobile: '9876500001', code: send.body.data.devOtp });
-    expect(good.status).toBe(200);
-    expect(good.body.data.otpToken).toBeTruthy();
-
-    const reuse = await api()
-      .post('/api/v1/auth/otp/verify')
-      .send({ mobile: '9876500001', code: send.body.data.devOtp });
-    expect(reuse.status).toBe(400);
-  });
-
-  it('enforces a resend cool-down and locks after 5 wrong attempts', async () => {
-    await api().post('/api/v1/auth/otp/send').send({ mobile: '9876500002' });
-    const again = await api().post('/api/v1/auth/otp/send').send({ mobile: '9876500002' });
-    expect(again.status).toBe(429);
-    expect(again.body.error.code).toBe('OTP_COOLDOWN');
-
-    for (let i = 0; i < 5; i += 1) {
-      await api().post('/api/v1/auth/otp/verify').send({ mobile: '9876500002', code: '123456' });
-    }
-    const locked = await api()
-      .post('/api/v1/auth/otp/verify')
-      .send({ mobile: '9876500002', code: '123456' });
-    expect(locked.body.error.code).toBe('OTP_LOCKED');
-  });
-
-  it('validates input and handles "not requested"', async () => {
-    expect((await api().post('/api/v1/auth/otp/send').send({ mobile: '123' })).status).toBe(400);
-    expect(
-      (await api().post('/api/v1/auth/otp/verify').send({ mobile: '9876500003', code: '123456' }))
-        .body.error.code,
-    ).toBe('OTP_INVALID');
-    expect(
-      (await api().post('/api/v1/auth/otp/verify').send({ mobile: '9876500003', code: '12' }))
-        .status,
-    ).toBe(400);
-  });
-});
-
 describe('POST /auth/register (resident)', () => {
-  it('creates a PENDING resident, marks verified mobile, and notifies the secretary', async () => {
+  it('creates an ACTIVE resident directly without OTP, saves mobile, auto-creates building/flat, and notifies the secretary', async () => {
     const s = await makeSociety();
-    const payload = residentPayload(s);
-    const otp = await api().post('/api/v1/auth/otp/send').send({ mobile: payload.mobile });
-    const proof = await api()
-      .post('/api/v1/auth/otp/verify')
-      .send({ mobile: payload.mobile, code: otp.body.data.devOtp });
+    const payload = residentPayload(s, { buildingName: 'B2', flatNumber: '304' });
 
-    const res = await api()
-      .post('/api/v1/auth/register')
-      .send({ ...payload, otpToken: proof.body.data.otpToken });
+    const res = await api().post('/api/v1/auth/register').send(payload);
     expect(res.status).toBe(201);
-    expect(res.body.data.status).toBe('PENDING');
+    expect(res.body.data.status).toBe('ACTIVE');
     expect(res.body.data.role).toBe('MEMBER');
-    expect(res.body.data.mobileVerified).toBe(true);
+    expect(res.body.data.mobile).toBe(payload.mobile);
     expect(res.body.data.passwordHash).toBeUndefined();
 
     expect(
       await Notification.countDocuments({ societyId: s.society._id, userId: s.secretary._id }),
     ).toBe(1);
     expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({ to: s.secretary.email }));
+
+    const loginRes = await api()
+      .post('/api/v1/auth/login')
+      .send({ login: payload.email, password: PASSWORD });
+    expect(loginRes.status).toBe(200);
+    const me = await api().get('/api/v1/auth/me').set(auth(loginRes.body.data.accessToken));
+    expect(me.body.data.building.name).toBe('B2');
+    expect(me.body.data.flat.number).toBe('304');
+    expect(me.body.data.user.mobile).toBe(payload.mobile);
   });
 
-  it('does not mark the mobile verified if the OTP proof belongs to another number', async () => {
-    const s = await makeSociety();
-    const payload = residentPayload(s);
-    await api().post('/api/v1/auth/otp/send').send({ mobile: '9000000099' });
-    const otpRec = await require('../../src/models').Otp.findOne({ mobile: '9000000099' });
-    expect(otpRec).toBeTruthy();
-    const proof = require('../../src/utils/tokens').signOtpProof('9000000099');
-    const res = await api()
-      .post('/api/v1/auth/register')
-      .send({ ...payload, otpToken: proof });
-    expect(res.status).toBe(201);
-    expect(res.body.data.mobileVerified).toBe(false);
+  it('no longer exposes /auth/otp/send or /auth/otp/verify endpoints', async () => {
+    expect((await api().post('/api/v1/auth/otp/send').send({ mobile: '9876500001' })).status).toBe(
+      404,
+    );
+    expect(
+      (await api().post('/api/v1/auth/otp/verify').send({ mobile: '9876500001', code: '123456' }))
+        .status,
+    ).toBe(404);
   });
 
-  it('rejects an invalid OTP proof', async () => {
+  it('allows immediate login without secretary approval', async () => {
     const s = await makeSociety();
-    const res = await api()
-      .post('/api/v1/auth/register')
-      .send({ ...residentPayload(s), otpToken: 'garbage' });
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('OTP_INVALID');
-  });
-
-  it('allows login only after the secretary approves', async () => {
-    const s = await makeSociety();
-    const payload = residentPayload(s);
+    const payload = residentPayload(s, { buildingName: 'C1', flatNumber: '201' });
     const reg = await api().post('/api/v1/auth/register').send(payload);
-    const before = await api()
-      .post('/api/v1/auth/login')
-      .send({ login: payload.email, password: PASSWORD });
-    expect(before.body.error.code).toBe('ACCOUNT_PENDING');
+    expect(reg.status).toBe(201);
+    expect(reg.body.data.status).toBe('ACTIVE');
 
-    const review = await api()
-      .patch(`/api/v1/members/${reg.body.data._id}/review`)
-      .set(auth(s.token))
-      .send({ decision: 'APPROVE' });
-    expect(review.status).toBe(200);
-    const after = await api()
+    const loginRes = await api()
       .post('/api/v1/auth/login')
       .send({ login: payload.email, password: PASSWORD });
-    expect(after.status).toBe(200);
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.body.data.accessToken).toBeTruthy();
   });
 
-  it('refuses a flat that already has a resident, but frees it after a rejection', async () => {
+  it('reuses existing building (case-insensitive) and refuses a flat that already has a resident', async () => {
     const s = await makeSociety();
-    const first = await api().post('/api/v1/auth/register').send(residentPayload(s));
-    const dup = await api().post('/api/v1/auth/register').send(residentPayload(s));
+    const first = await api()
+      .post('/api/v1/auth/register')
+      .send(residentPayload(s, { buildingName: 'A1', flatNumber: '101' }));
+    expect(first.status).toBe(201);
+    const dup = await api()
+      .post('/api/v1/auth/register')
+      .send(residentPayload(s, { buildingName: 'a1', flatNumber: '101' }));
     expect(dup.status).toBe(409);
     expect(dup.body.error.code).toBe('FLAT_TAKEN');
-
-    await api()
-      .patch(`/api/v1/members/${first.body.data._id}/review`)
-      .set(auth(s.token))
-      .send({ decision: 'REJECT', reason: 'Not a resident' });
-    const retry = await api().post('/api/v1/auth/register').send(residentPayload(s));
-    expect(retry.status).toBe(201);
   });
 
-  it('refuses a flat that does not belong to the chosen building', async () => {
+  it('validates buildingName, flatNumber and username uniqueness', async () => {
     const s = await makeSociety();
-    const res = await api()
+    expect(
+      (await api().post('/api/v1/auth/register').send(residentPayload(s, { buildingName: '' })))
+        .status,
+    ).toBe(400);
+    expect(
+      (await api().post('/api/v1/auth/register').send(residentPayload(s, { flatNumber: '' })))
+        .status,
+    ).toBe(400);
+    expect(
+      (await api().post('/api/v1/auth/register').send(residentPayload(s, { username: 'ab' })))
+        .status,
+    ).toBe(400);
+    const dupUser = await api()
       .post('/api/v1/auth/register')
-      .send(residentPayload(s, { flatId: String(s.flats.A2[0]._id) }));
-    expect(res.status).toBe(400);
+      .send(residentPayload(s, { buildingName: 'D1', flatNumber: '101', username: s.secretary.username }));
+    expect(dupUser.status).toBe(409);
+    expect(dupUser.body.error.code).toBe('ACCOUNT_EXISTS');
   });
 
-  it('refuses an unapproved or unknown society', async () => {
-    const pending = await makeSociety({ status: 'PENDING' });
-    expect((await api().post('/api/v1/auth/register').send(residentPayload(pending))).status).toBe(
-      400,
+  it('allows a newly registered resident to log in by username and see previous society-wide records', async () => {
+    const s = await makeSociety();
+    const older = await makeMember(s, { building: 'A1', flatIndex: 0 });
+    await api()
+      .post('/api/v1/collections')
+      .set(auth(s.token))
+      .send({
+        title: 'Old Society Maintenance',
+        type: 'MAINTENANCE',
+        amount: 1200,
+        dueDate: new Date(Date.now() + 7 * 86400000).toISOString(),
+      });
+    await api()
+      .post('/api/v1/complaints')
+      .set(auth(older.token))
+      .send({ title: 'Parking gate broken', description: 'Gate sensor not working' });
+
+    const payload = residentPayload(s, {
+      buildingName: 'B9',
+      flatNumber: '501',
+      username: 'new_owner_501',
+    });
+    const reg = await api().post('/api/v1/auth/register').send(payload);
+    expect(reg.status).toBe(201);
+    expect(reg.body.data.username).toBe('new_owner_501');
+
+    const loginRes = await api()
+      .post('/api/v1/auth/login')
+      .send({ login: 'NEW_OWNER_501', password: PASSWORD });
+    expect(loginRes.status).toBe(200);
+    const token = loginRes.body.data.accessToken;
+
+    const complaints = await api().get('/api/v1/complaints').set(auth(token));
+    expect(complaints.body.data.map((c) => c.title)).toContain('Parking gate broken');
+    const payments = await api().get('/api/v1/payments/mine').set(auth(token));
+    expect(payments.body.data.map((p) => p.collectionId.title)).toContain(
+      'Old Society Maintenance',
     );
+  });
+
+  it('refuses an unknown society', async () => {
     const s = await makeSociety();
     const unknown = await api()
       .post('/api/v1/auth/register')
@@ -457,17 +435,18 @@ describe('POST /auth/register (resident)', () => {
   });
 });
 
-describe('society status effects', () => {
-  it('a society rejected after the fact locks everyone out', async () => {
+describe('missing society handling', () => {
+  it('locks users out if their society no longer exists', async () => {
     const s = await makeSociety();
     const m = await makeMember(s);
-    await Society.updateOne({ _id: s.society._id }, { status: 'REJECTED' });
+    await Society.deleteOne({ _id: s.society._id });
     const viaToken = await api().get('/api/v1/members').set(auth(m.token));
     expect(viaToken.status).toBe(403);
-    expect(viaToken.body.error.code).toBe('SOCIETY_NOT_APPROVED');
+    expect(viaToken.body.error.code).toBe('SOCIETY_NOT_FOUND');
     const relog = await api()
       .post('/api/v1/auth/login')
       .send({ login: m.user.email, password: PASSWORD });
-    expect(relog.body.error.code).toBe('SOCIETY_NOT_APPROVED');
+    expect(relog.status).toBe(403);
+    expect(relog.body.error.code).toBe('SOCIETY_NOT_FOUND');
   });
 });

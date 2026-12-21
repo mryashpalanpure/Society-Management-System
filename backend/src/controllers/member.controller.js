@@ -10,9 +10,6 @@ exports.list = asyncHandler(async (req, res) => {
 exports.getOne = asyncHandler(async (req, res) =>
   ok(res, await members.getById(ctx(req), req.params.id)),
 );
-exports.review = asyncHandler(async (req, res) =>
-  ok(res, await members.review(ctx(req), req.params.id, req.body)),
-);
 exports.updateMe = asyncHandler(async (req, res) =>
   ok(res, await members.updateOwnProfile(ctx(req), req.body)),
 );

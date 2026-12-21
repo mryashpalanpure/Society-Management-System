@@ -1,4 +1,4 @@
-const { z, objectId, buildingIds, pagination } = require('./common');
+const { z, buildingIds, pagination } = require('./common');
 
 const announcement = z
   .object({
@@ -26,14 +26,6 @@ const complaintQuery = z.object({
 });
 const comment = z.object({ text: z.string().trim().min(1).max(1000) });
 
-const poll = z.object({
-  question: z.string().trim().min(5).max(200),
-  options: z.array(z.string().trim().min(1).max(100)).min(2).max(6),
-  closesAt: z.coerce.date(),
-  buildingIds,
-});
-const vote = z.object({ optionId: objectId });
-
 const pushSubscription = z.object({
   endpoint: z.string().url().max(1000),
   keys: z.object({ p256dh: z.string().min(10), auth: z.string().min(5) }),
@@ -48,8 +40,6 @@ module.exports = {
   complaintStatus,
   complaintQuery,
   comment,
-  poll,
-  vote,
   pushSubscription,
   notificationQuery,
   auditQuery,

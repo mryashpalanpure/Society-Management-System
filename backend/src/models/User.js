@@ -22,7 +22,7 @@ const userSchema = new Schema(
     status: {
       type: String,
       enum: ['PENDING', 'ACTIVE', 'REJECTED', 'SUSPENDED'],
-      default: 'PENDING',
+      default: 'ACTIVE',
     },
     rejectionReason: String,
     buildingId: { type: Schema.Types.ObjectId, ref: 'Building' },

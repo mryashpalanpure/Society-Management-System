@@ -41,40 +41,15 @@ a.post('/login', authLimiter, validate({ body: v.auth.login }), auth.login);
 a.post('/refresh', authLimiter, validate({ body: v.auth.refresh }), auth.refresh);
 a.post('/logout', validate({ body: v.auth.refresh }), auth.logout);
 a.get('/me', authenticate, auth.me);
-a.post('/otp/send', authLimiter, validate({ body: v.auth.otpSend }), auth.sendOtp);
-a.post('/otp/verify', authLimiter, validate({ body: v.auth.otpVerify }), auth.verifyOtp);
 router.use('/auth', a);
 
 /* ---------- Public lookups for the registration form ---------- */
 router.get('/public/societies', societyCtl.publicSocieties);
-router.get(
-  '/public/societies/:societyId/buildings',
-  validate({ params: v.society.publicBuildingsParams }),
-  societyCtl.publicBuildings,
-);
-router.get(
-  '/public/societies/:societyId/buildings/:buildingId/flats',
-  validate({ params: v.society.publicFlatsParams }),
-  societyCtl.publicFlats,
-);
 
 /* ---------- Platform admin ---------- */
-router.get(
-  '/admin/societies',
-  authenticate,
-  ADMIN,
-  validate({ query: v.society.adminListQuery }),
-  societyCtl.adminList,
-);
-router.patch(
-  '/admin/societies/:id/status',
-  authenticate,
-  ADMIN,
-  validate({ params: idParam, body: v.society.adminStatus }),
-  societyCtl.adminSetStatus,
-);
+router.get('/admin/societies', authenticate, ADMIN, societyCtl.adminList);
 
-/* ---------- Everything below is tenant-scoped (authenticated + approved society) ---------- */
+/* ---------- Everything below is tenant-scoped (authenticated + registered society) ---------- */
 router.get('/society', tenantAuth, ANY, societyCtl.getMine);
 router.put(
   '/society/bank-details',
@@ -86,27 +61,6 @@ router.put(
 );
 
 router.get('/buildings', tenantAuth, ANY, societyCtl.listBuildings);
-router.post(
-  '/buildings',
-  tenantAuth,
-  SEC,
-  validate({ body: v.society.building }),
-  societyCtl.createBuilding,
-);
-router.post(
-  '/buildings/:id/flats',
-  tenantAuth,
-  SEC,
-  validate({ params: idParam, body: v.society.flats }),
-  societyCtl.addFlats,
-);
-router.get(
-  '/buildings/:id/flats',
-  tenantAuth,
-  SEC,
-  validate({ params: idParam }),
-  societyCtl.listFlats,
-);
 
 router.get('/members', tenantAuth, ANY, validate({ query: v.member.listQuery }), memberCtl.list);
 router.patch(
@@ -117,13 +71,6 @@ router.patch(
   memberCtl.updateMe,
 );
 router.get('/members/:id', tenantAuth, SEC, validate({ params: idParam }), memberCtl.getOne);
-router.patch(
-  '/members/:id/review',
-  tenantAuth,
-  SEC,
-  validate({ params: idParam, body: v.member.review }),
-  memberCtl.review,
-);
 
 router.get(
   '/emergency',
@@ -132,6 +79,7 @@ router.get(
   validate({ query: v.society.emergencyQuery }),
   societyCtl.listEmergency,
 );
+router.get('/emergency/contacts', tenantAuth, ANY, societyCtl.listEmergencyContacts);
 router.post(
   '/emergency',
   tenantAuth,
@@ -186,13 +134,6 @@ router.post(
   uploadSingle('screenshot', { required: true }),
   validate({ params: idParam, body: v.finance.paymentSubmit }),
   finance.submitPayment,
-);
-router.patch(
-  '/payments/:id/verify',
-  tenantAuth,
-  SEC,
-  validate({ params: idParam, body: v.finance.paymentVerify }),
-  finance.verifyPayment,
 );
 router.get(
   '/payments/:id/receipt',
@@ -305,16 +246,6 @@ router.post(
   ANY,
   validate({ params: idParam, body: v.engage.comment }),
   engage.complaintComment,
-);
-
-router.get('/polls', tenantAuth, ANY, engage.listPolls);
-router.post('/polls', tenantAuth, SEC, validate({ body: v.engage.poll }), engage.createPoll);
-router.post(
-  '/polls/:id/vote',
-  tenantAuth,
-  ANY,
-  validate({ params: idParam, body: v.engage.vote }),
-  engage.vote,
 );
 
 router.get(

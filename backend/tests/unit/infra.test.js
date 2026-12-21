@@ -178,10 +178,21 @@ describe('environment validation', () => {
 });
 
 describe('building helpers', () => {
-  it('generateFlatNumbers builds floor*100+n numbers', () => {
-    const { generateFlatNumbers } = require('../../src/services/building.service');
-    expect(generateFlatNumbers(2, 3)).toEqual(['101', '102', '103', '201', '202', '203']);
-    expect(generateFlatNumbers(1, 12).at(-1)).toBe('112');
-    expect(generateFlatNumbers(0, 5)).toEqual([]);
+  it('findOrCreateBuilding and findOrCreateFlat reuse case-insensitive matches and derive floor', async () => {
+    const { makeSociety } = require('../helpers/factories');
+    const {
+      findOrCreateBuilding,
+      findOrCreateFlat,
+    } = require('../../src/services/building.service');
+    const s = await makeSociety();
+    const b1 = await findOrCreateBuilding(s.society._id, 'Wing B');
+    const b2 = await findOrCreateBuilding(s.society._id, 'wing b');
+    expect(String(b1._id)).toBe(String(b2._id));
+    const f1 = await findOrCreateFlat(s.society._id, b1._id, '304');
+    const f2 = await findOrCreateFlat(s.society._id, b1._id, '304');
+    expect(String(f1._id)).toBe(String(f2._id));
+    expect(f1.floor).toBe(3);
+    const ground = await findOrCreateFlat(s.society._id, b1._id, 'G1');
+    expect(ground.floor).toBe(0);
   });
 });

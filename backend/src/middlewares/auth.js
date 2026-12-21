@@ -42,12 +42,12 @@ const authorize =
   (req, _res, next) =>
     roles.includes(req.user?.role) ? next() : next(AppError.forbidden());
 
-/** Tenant gate: the caller must belong to a society that the platform admin has approved. */
+/** Tenant gate: the caller must belong to a registered society. */
 const requireTenant = asyncHandler(async (req, _res, next) => {
   if (!req.user.societyId) throw AppError.forbidden('This action needs a society account');
   const society = await societyRepo.findById(req.user.societyId);
-  if (!society || society.status !== 'APPROVED') {
-    throw AppError.forbidden('Your society is not approved yet', 'SOCIETY_NOT_APPROVED');
+  if (!society) {
+    throw AppError.forbidden('Society not found', 'SOCIETY_NOT_FOUND');
   }
   req.society = society;
   next();

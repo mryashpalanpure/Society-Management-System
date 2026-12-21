@@ -22,8 +22,6 @@ const submit = (token, paymentId, utr = 'UTR123456789', file = PNG) => {
 };
 const myPayment = async (m) =>
   (await api().get('/api/v1/payments/mine').set(auth(m.token))).body.data[0];
-const verify = (s, id, body) =>
-  api().patch(`/api/v1/payments/${id}/verify`).set(auth(s.token)).send(body);
 
 async function setup() {
   const s = await makeSociety();
@@ -182,23 +180,33 @@ describe('payment submission', () => {
     expect((await submit(m1.token, p._id, 'BAD UTR!!!!!!')).status).toBe(400);
   });
 
-  it('moves PENDING -> SUBMITTED and alerts the secretary', async () => {
+  it('immediately marks payment PAID, saves a receipt PDF, and alerts secretary and resident', async () => {
     const { s, m1 } = await setup();
     await makeCollection(s);
     const p = await myPayment(m1);
     const res = await submit(m1.token, p._id);
     expect(res.status).toBe(200);
     expect(res.body.data).toMatchObject({
-      status: 'SUBMITTED',
+      status: 'PAID',
       utr: 'UTR123456789',
       method: 'UPI',
     });
+    expect(res.body.data.receiptNo).toMatch(/^RCT-\d{4}-[0-9A-F]{6}$/);
+    expect(res.body.data.receiptKey.startsWith(`${s.society._id}/receipts/`)).toBe(true);
     expect(res.body.data.screenshotKey.startsWith(`${s.society._id}/payments/`)).toBe(true);
+    expect(res.body.data.verifiedAt).toBeTruthy();
     expect(
       await Notification.countDocuments({
         societyId: s.society._id,
         userId: s.secretary._id,
         type: 'PAYMENT',
+      }),
+    ).toBe(1);
+    expect(
+      await Notification.countDocuments({
+        societyId: s.society._id,
+        userId: m1.user._id,
+        title: 'Payment successful',
       }),
     ).toBe(1);
   });
@@ -235,82 +243,25 @@ describe('payment submission', () => {
   });
 });
 
-describe('secretary verification flow', () => {
-  it('REJECT keeps a reason, member re-submits, APPROVE issues a receipt number', async () => {
+describe('manual payment verification removed', () => {
+  it('no longer exposes PATCH /payments/:id/verify and audits instant payments', async () => {
     const { s, m1 } = await setup();
-    await makeCollection(s);
-    const p = await myPayment(m1);
-    await submit(m1.token, p._id);
-
-    expect((await verify(s, p._id, { decision: 'REJECTED' })).status).toBe(400);
-    const rejected = await verify(s, p._id, {
-      decision: 'REJECTED',
-      reason: 'Amount does not match',
-    });
-    expect(rejected.body.data).toMatchObject({
-      status: 'REJECTED',
-      rejectionReason: 'Amount does not match',
-    });
-    const notified = await Notification.findOne({
-      societyId: s.society._id,
-      userId: m1.user._id,
-      title: 'Payment rejected',
-    });
-    expect(notified.body).toMatch(/Amount does not match/);
-
-    const reseen = await myPayment(m1);
-    expect(reseen).toMatchObject({ status: 'REJECTED', rejectionReason: 'Amount does not match' });
-
-    expect((await submit(m1.token, p._id, 'UTRNEW1234567')).body.data.status).toBe('SUBMITTED');
-    const approved = await verify(s, p._id, { decision: 'APPROVED' });
-    expect(approved.body.data.status).toBe('PAID');
-    expect(approved.body.data.receiptNo).toMatch(/^RCT-\d{4}-[0-9A-F]{6}$/);
-    expect(approved.body.data.rejectionReason).toBeUndefined();
-    expect(approved.body.data.verifiedBy).toBe(String(s.secretary._id));
-  });
-
-  it('only SUBMITTED payments can be verified, and only by the secretary', async () => {
-    const { s, m1 } = await setup();
-    await makeCollection(s);
-    const p = await myPayment(m1);
-    const early = await verify(s, p._id, { decision: 'APPROVED' });
-    expect(early.status).toBe(409);
-    await submit(m1.token, p._id);
-    expect(
-      (
-        await api()
-          .patch(`/api/v1/payments/${p._id}/verify`)
-          .set(auth(m1.token))
-          .send({ decision: 'APPROVED' })
-      ).status,
-    ).toBe(403);
-    await verify(s, p._id, { decision: 'APPROVED' });
-    expect((await verify(s, p._id, { decision: 'REJECTED', reason: 'too late' })).status).toBe(409); // PAID is final
-    expect((await verify(s, '64b000000000000000000009', { decision: 'APPROVED' })).status).toBe(
-      404,
-    );
-    expect((await verify(s, p._id, { decision: 'MAYBE' })).status).toBe(400);
-  });
-
-  it('audits both decisions and updates collection stats', async () => {
-    const { s, m1, m2 } = await setup();
     const c = await makeCollection(s, { amount: 1000 });
     const p1 = await myPayment(m1);
-    const p2 = await myPayment(m2);
     await submit(m1.token, p1._id, 'UTRAAAA11111');
-    await submit(m2.token, p2._id, 'UTRBBBB22222');
-    await verify(s, p1._id, { decision: 'APPROVED' });
-    await verify(s, p2._id, { decision: 'REJECTED', reason: 'blurry screenshot' });
+    const verifyRes = await api()
+      .patch(`/api/v1/payments/${p1._id}/verify`)
+      .set(auth(s.token))
+      .send({ decision: 'APPROVED' });
+    expect(verifyRes.status).toBe(404);
     const stats = (await api().get(`/api/v1/collections/${c._id}`).set(auth(s.token))).body.data
       .stats;
-    expect(stats.byStatus).toMatchObject({ PAID: 1, REJECTED: 1, PENDING: 2 });
+    expect(stats.byStatus).toMatchObject({ PAID: 1, PENDING: 3 });
     expect(stats.collectedAmount).toBe(1000);
     const actions = (await api().get('/api/v1/audit-logs').set(auth(s.token))).body.data.map(
       (l) => l.action,
     );
-    expect(actions).toEqual(
-      expect.arrayContaining(['PAYMENT_APPROVED', 'PAYMENT_REJECTED', 'COLLECTION_CREATED']),
-    );
+    expect(actions).toEqual(expect.arrayContaining(['PAYMENT_PAID', 'COLLECTION_CREATED']));
   });
 });
 
@@ -322,11 +273,11 @@ describe('payment lists, CSV, receipts and proof files', () => {
     const all = await api().get(`/api/v1/collections/${c._id}/payments`).set(auth(s.token));
     expect(all.body.data).toHaveLength(4);
     expect(all.body.data[0]).toMatchObject({ building: 'A1', flat: '101' });
-    const submitted = await api()
-      .get(`/api/v1/collections/${c._id}/payments?status=SUBMITTED`)
+    const paid = await api()
+      .get(`/api/v1/collections/${c._id}/payments?status=PAID`)
       .set(auth(s.token));
-    expect(submitted.body.data).toHaveLength(1);
-    expect(submitted.body.data[0].resident).toBe(m1.user.name);
+    expect(paid.body.data).toHaveLength(1);
+    expect(paid.body.data[0].resident).toBe(m1.user.name);
     expect(
       (await api().get(`/api/v1/collections/${c._id}/payments?status=NOPE`).set(auth(s.token)))
         .status,
@@ -348,7 +299,7 @@ describe('payment lists, CSV, receipts and proof files', () => {
     );
     const lines = res.text.split('\n');
     expect(lines[0]).toBe(
-      'Building,Flat,Resident,Mobile,Amount,Status,Method,UTR,Submitted at,Verified at',
+      'Building,Flat,Resident,Mobile,Amount,Status,Method,UTR,Submitted at,Paid at',
     );
     expect(lines).toHaveLength(5);
     expect(lines[1]).toContain('A1,101');
@@ -365,7 +316,6 @@ describe('payment lists, CSV, receipts and proof files', () => {
       409,
     );
     await submit(m1.token, p._id);
-    await verify(s, p._id, { decision: 'APPROVED' });
 
     const own = await api()
       .get(`/api/v1/payments/${p._id}/receipt`)
@@ -420,7 +370,6 @@ describe('defaulters', () => {
       (p) => p.collectionId._id === c1._id,
     );
     await submit(m2.token, p2._id);
-    await verify(s, p2._id, { decision: 'APPROVED' });
 
     const res = await api().get('/api/v1/collections/defaulters').set(auth(s.token));
     expect(res.status).toBe(200);
@@ -462,5 +411,112 @@ describe('my payments', () => {
       2,
     );
     expect(mobileOf(1)).toBeTruthy();
+  });
+
+  it('newly registered flat owners see previously created society collections and legacy missing buildingIds', async () => {
+    const { s } = await setup();
+    const other = await makeSociety({ name: 'Other Society' });
+    await makeCollection(s, { title: 'Pre-Signup Maintenance', amount: 1500 });
+    await makeCollection(other, { title: 'Other Society Fee', amount: 999 });
+    const { Collection } = require('../../src/models');
+    await Collection.collection.insertOne({
+      societyId: s.society._id,
+      title: 'Legacy Repair Fund',
+      type: 'REPAIR_FUND',
+      amount: 700,
+      dueDate: new Date(Date.now() - 86400000),
+      status: 'ACTIVE',
+      createdBy: s.secretary._id,
+      createdAt: new Date(Date.now() - 86400000),
+      updatedAt: new Date(Date.now() - 86400000),
+    });
+
+    const late = await makeMember(s, { building: 'A2', flatIndex: 1 });
+    const res = await api().get('/api/v1/payments/mine').set(auth(late.token));
+    expect(res.status).toBe(200);
+    expect(res.body.data.map((p) => p.collectionId.title).sort()).toEqual([
+      'Legacy Repair Fund',
+      'Pre-Signup Maintenance',
+    ]);
+    const legacy = res.body.data.find((p) => p.collectionId.title === 'Legacy Repair Fund');
+    expect(legacy.status).toBe('OVERDUE');
+    const colDetail = await api()
+      .get(`/api/v1/collections/${legacy.collectionId._id}`)
+      .set(auth(late.token));
+    expect(colDetail.status).toBe(200);
+    expect(colDetail.body.data.myPayment.status).toBe('OVERDUE');
+  });
+
+  it('newly registered resident in a new building gets payment rows for all-buildings collections without duplicates', async () => {
+    const { s } = await setup();
+    const { Collection, Building } = require('../../src/models');
+    const allExisting = [s.buildings.A1._id, s.buildings.A2._id];
+    const past = new Date(Date.now() - 86400000);
+    await Building.collection.updateMany(
+      { societyId: s.society._id },
+      { $set: { createdAt: new Date(past.getTime() - 60000) } },
+    );
+
+    // 1) Collection created with all currently existing buildings selected -> normalized to []
+    const created = await makeCollection(s, {
+      title: 'All Checked Maintenance',
+      amount: 1200,
+      buildingIds: allExisting.map(String),
+    });
+    expect(created.buildingIds).toEqual([]);
+
+    // 2) Legacy collection stored with explicit [A1, A2] before building D existed
+    await Collection.collection.insertOne({
+      societyId: s.society._id,
+      title: 'Legacy All-Buildings Maintenance',
+      type: 'MAINTENANCE',
+      amount: 1500,
+      dueDate: new Date(Date.now() + 7 * 86400000),
+      buildingIds: allExisting,
+      status: 'ACTIVE',
+      createdBy: s.secretary._id,
+      createdAt: past,
+      updatedAt: past,
+    });
+
+    // 3) Genuine single-building collection (only A1)
+    await Collection.collection.insertOne({
+      societyId: s.society._id,
+      title: 'Only A1 Repair',
+      type: 'REPAIR_FUND',
+      amount: 500,
+      dueDate: new Date(Date.now() + 7 * 86400000),
+      buildingIds: [s.buildings.A1._id],
+      status: 'ACTIVE',
+      createdBy: s.secretary._id,
+      createdAt: past,
+      updatedAt: past,
+    });
+
+    const { residentPayload, PASSWORD } = require('../helpers/factories');
+    const reg = await api()
+      .post('/api/v1/auth/register')
+      .send(residentPayload(s, { buildingName: 'D', flatNumber: '201' }));
+    expect(reg.status).toBe(201);
+    const login = await api()
+      .post('/api/v1/auth/login')
+      .send({ login: reg.body.data.email, password: PASSWORD });
+    const dToken = login.body.data.accessToken;
+
+    const first = await api().get('/api/v1/payments/mine').set(auth(dToken));
+    const second = await api().get('/api/v1/payments/mine').set(auth(dToken));
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(first.body.data.map((p) => p.collectionId.title).sort()).toEqual([
+      'All Checked Maintenance',
+      'Legacy All-Buildings Maintenance',
+    ]);
+    expect(second.body.data).toHaveLength(2);
+    expect(
+      await Payment.countDocuments({
+        societyId: s.society._id,
+        flatId: reg.body.data.flatId,
+      }),
+    ).toBe(2);
   });
 });

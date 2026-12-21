@@ -10,7 +10,6 @@ import * as api from '../src/lib/api';
 import SocietiesPage from '../src/features/admin/SocietiesPage';
 import DashboardPage from '../src/features/secretary/DashboardPage';
 import MembersPage from '../src/features/secretary/MembersPage';
-import BuildingsPage from '../src/features/secretary/BuildingsPage';
 import CollectionsPage, { validateCollection } from '../src/features/secretary/CollectionsPage';
 import CollectionDetailPage from '../src/features/secretary/CollectionDetailPage';
 import DefaultersPage from '../src/features/secretary/DefaultersPage';
@@ -41,7 +40,7 @@ const collection = (over = {}) => ({
   stats: {
     total: 4,
     collectedAmount: 3000,
-    byStatus: { PENDING: 1, SUBMITTED: 1, PAID: 2, REJECTED: 0, OVERDUE: 0 },
+    byStatus: { PENDING: 2, PAID: 2, OVERDUE: 0 },
   },
   ...over,
 });
@@ -52,70 +51,53 @@ describe('platform admin: societies', () => {
     name: 'Sunrise CHS',
     address: '1 Road',
     city: 'Pune',
-    status: 'PENDING',
     createdAt: '2026-01-01',
     secretary: { name: 'Sec', email: 'sec@x.com', mobile: '9876543210' },
   };
 
-  it('approves a pending society', async () => {
-    routeApi(api, { '/admin/societies': [society], 'PATCH /admin/societies/s1/status': {} });
+  it('lists all registered societies without approval controls', async () => {
+    routeApi(api, { '/admin/societies': [society] });
     renderWithProviders(<SocietiesPage />, { role: 'PLATFORM_ADMIN' });
     expect(await screen.findByText('Sunrise CHS')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    await waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith('/admin/societies/s1/status', { status: 'APPROVED' }),
-    );
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   });
 
-  it('needs a reason to reject', async () => {
-    routeApi(api, { '/admin/societies': [society], 'PATCH /admin/societies/s1/status': {} });
-    const user = userEvent.setup();
+  it('shows an empty state when no societies are registered', async () => {
+    routeApi(api, { '/admin/societies': [] });
     renderWithProviders(<SocietiesPage />, { role: 'PLATFORM_ADMIN' });
-    await user.click(await screen.findByRole('button', { name: 'Reject' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm reject' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Give a reason');
-    expect(api.patch).not.toHaveBeenCalled();
-    await user.type(screen.getByLabelText('Reason for rejection'), 'Fake documents');
-    await user.click(screen.getByRole('button', { name: 'Confirm reject' }));
-    await waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith('/admin/societies/s1/status', {
-        status: 'REJECTED',
-        reason: 'Fake documents',
-      }),
-    );
-  });
-
-  it('switches the status filter and shows empty / rejected states', async () => {
-    routeApi(api, {
-      '/admin/societies': (p) =>
-        p.status === 'REJECTED'
-          ? [{ ...society, status: 'REJECTED', rejectionReason: 'Fake' }]
-          : [],
-    });
-    const user = userEvent.setup();
-    renderWithProviders(<SocietiesPage />, { role: 'PLATFORM_ADMIN' });
-    expect(await screen.findByText('No pending societies')).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: 'Rejected' }));
-    expect(await screen.findByText('Reason: Fake')).toBeInTheDocument();
+    expect(await screen.findByText('No registered societies yet')).toBeInTheDocument();
   });
 });
 
 describe('secretary dashboard', () => {
-  it('summarises approvals, verifications, dues and balance', async () => {
+  it('summarises residents, payments received, dues, balance, and recent complaints', async () => {
     routeApi(api, {
       '/members': page([], { total: 3 }),
       '/collections': [collection()],
       '/collections/defaulters': [{ flatId: 'f' }, { flatId: 'g' }],
       '/reports/monthly': { closingBalance: 50000, net: 12000 },
+      '/complaints': [
+        {
+          _id: 'k1',
+          title: 'Lift issue',
+          category: 'LIFT',
+          status: 'OPEN',
+          userId: { name: 'Aarav' },
+          buildingId: { name: 'A1' },
+        },
+      ],
     });
     renderWithProviders(<DashboardPage />);
     expect(await screen.findByText('Monthly Maintenance')).toBeInTheDocument();
-    expect(screen.getByText('Residents awaiting approval').nextSibling).toHaveTextContent('3');
-    expect(screen.getByText('Payments to verify').nextSibling).toHaveTextContent('1');
+    expect(screen.getByText('Registered residents').nextSibling).toHaveTextContent('3');
+    expect(screen.getByText('Payments received').nextSibling).toHaveTextContent('2');
     expect(screen.getByText('Flats with dues').nextSibling).toHaveTextContent('2');
     expect(screen.getByText(/50,000/)).toBeInTheDocument();
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
     expect(screen.getByText('2 of 4 flats paid (50%)')).toBeInTheDocument();
+    expect(await screen.findByText('Lift issue')).toBeInTheDocument();
   });
 
   it('shows an empty state for new societies', async () => {
@@ -124,15 +106,17 @@ describe('secretary dashboard', () => {
       '/collections': [],
       '/collections/defaulters': [],
       '/reports/monthly': { closingBalance: 0, net: 0 },
+      '/complaints': [],
     });
     renderWithProviders(<DashboardPage />);
     expect(await screen.findByText('No collections yet')).toBeInTheDocument();
+    expect(await screen.findByText('No complaints yet')).toBeInTheDocument();
   });
 });
 
-describe('residents (approval queue)', () => {
-  it('shows full family and emergency details, approves', async () => {
-    routeApi(api, { '/members': page([member()]), 'PATCH /members/m1/review': {} });
+describe('residents', () => {
+  it('shows full family and emergency details without approval controls', async () => {
+    routeApi(api, { '/members': page([member({ status: 'ACTIVE' })]) });
     renderWithProviders(<MembersPage />);
     expect(await screen.findByText('Aarav Sharma')).toBeInTheDocument();
     expect(screen.getByText('Mobile verified')).toBeInTheDocument();
@@ -141,60 +125,23 @@ describe('residents (approval queue)', () => {
       'href',
       'tel:9123456780',
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    await waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith('/members/m1/review', { decision: 'APPROVE' }),
-    );
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   });
 
-  it('rejection requires a reason', async () => {
-    routeApi(api, { '/members': page([member()]), 'PATCH /members/m1/review': {} });
-    const user = userEvent.setup();
-    renderWithProviders(<MembersPage />);
-    await user.click(await screen.findByRole('button', { name: 'Reject' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm reject' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Give a reason for rejecting');
-    await user.type(screen.getByLabelText('Reason for rejecting'), 'Not a resident');
-    await user.click(screen.getByRole('button', { name: 'Confirm reject' }));
-    await waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith('/members/m1/review', {
-        decision: 'REJECT',
-        reason: 'Not a resident',
-      }),
-    );
-  });
-
-  it('shows API errors from a failed review', async () => {
-    routeApi(api, { '/members': page([member()]) });
-    api.patch.mockRejectedValueOnce(apiError('This member was already reviewed', 409));
-    renderWithProviders(<MembersPage />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
-    expect(await screen.findByText('This member was already reviewed')).toBeInTheDocument();
-  });
-
-  it('filters by tab, searches and paginates', async () => {
+  it('searches and paginates active residents', async () => {
     routeApi(api, {
       '/members': (p) =>
-        page(
-          p.status === 'ACTIVE'
-            ? [
-                member({
-                  _id: 'm2',
-                  status: 'ACTIVE',
-                  name: 'Active One',
-                  rejectionReason: undefined,
-                }),
-              ]
-            : [member()],
-          { total: 25, totalPages: 3, page: p.page },
-        ),
+        page([member({ _id: 'm2', status: 'ACTIVE', name: 'Active One' })], {
+          total: 25,
+          totalPages: 3,
+          page: p.page,
+        }),
     });
     const user = userEvent.setup();
     renderWithProviders(<MembersPage />);
-    await screen.findByText('Aarav Sharma');
-    await user.click(screen.getByRole('tab', { name: 'Active' }));
     expect(await screen.findByText('Active One')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument(); // no actions on active members
     await user.type(screen.getByLabelText('Search'), 'sharma');
     await waitFor(() =>
       expect(api.getPage).toHaveBeenLastCalledWith(
@@ -212,74 +159,10 @@ describe('residents (approval queue)', () => {
     expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled();
   });
 
-  it('shows rejected reasons and an empty state', async () => {
-    routeApi(api, {
-      '/members': (p) =>
-        p.status === 'REJECTED'
-          ? page([member({ status: 'REJECTED', rejectionReason: 'Duplicate' })])
-          : page([]),
-    });
-    const user = userEvent.setup();
+  it('shows an empty state when no residents exist', async () => {
+    routeApi(api, { '/members': page([]) });
     renderWithProviders(<MembersPage />);
-    expect(await screen.findByText('No pending residents')).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: 'Rejected' }));
-    expect(await screen.findByText('Rejected: Duplicate')).toBeInTheDocument();
-  });
-});
-
-describe('buildings & flats', () => {
-  it('creates a building (validates the name first)', async () => {
-    routeApi(api, {
-      '/buildings': [{ _id: 'b1', name: 'A1', flatCount: 12 }],
-      'POST /buildings': {},
-    });
-    const user = userEvent.setup();
-    renderWithProviders(<BuildingsPage />);
-    expect(await screen.findByText('Building A1')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Add building' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Building name is required');
-    await user.type(screen.getByLabelText('Building name'), 'A2');
-    await user.type(screen.getByLabelText('Floors (optional)'), '4');
-    await user.click(screen.getByRole('button', { name: 'Add building' }));
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/buildings', { name: 'A2', floors: 4 }),
-    );
-  });
-
-  it('generates flats and reports how many were added', async () => {
-    routeApi(api, {
-      '/buildings': [{ _id: 'b1', name: 'A1', flatCount: 2 }],
-      '/buildings/b1/flats': [
-        { _id: 'f1', number: '101', occupied: true },
-        { _id: 'f2', number: '102', occupied: false },
-      ],
-      'POST /buildings/b1/flats': { added: 10, skipped: 2 },
-    });
-    const user = userEvent.setup();
-    renderWithProviders(<BuildingsPage />);
-    await user.click(await screen.findByRole('button', { name: 'Manage flats' }));
-    expect(await screen.findByTitle('Occupied')).toHaveTextContent('101');
-    expect(screen.getByTitle('Vacant')).toHaveTextContent('102');
-    await user.click(screen.getByRole('button', { name: 'Generate flats' }));
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      '10 flat(s) added, 2 already existed.',
-    );
-    expect(api.post).toHaveBeenCalledWith('/buildings/b1/flats', { floors: 3, flatsPerFloor: 4 });
-    await user.click(screen.getByRole('button', { name: 'Hide flats' }));
-    expect(screen.queryByRole('button', { name: 'Generate flats' })).not.toBeInTheDocument();
-  });
-
-  it('shows the empty state and API errors', async () => {
-    routeApi(api, { '/buildings': [] });
-    api.post.mockRejectedValueOnce(
-      apiError('A record with the same unique value already exists', 409),
-    );
-    const user = userEvent.setup();
-    renderWithProviders(<BuildingsPage />);
-    expect(await screen.findByText('No buildings yet')).toBeInTheDocument();
-    await user.type(screen.getByLabelText('Building name'), 'A1');
-    await user.click(screen.getByRole('button', { name: 'Add building' }));
-    expect(await screen.findByText(/already exists/)).toBeInTheDocument();
+    expect(await screen.findByText('No residents yet')).toBeInTheDocument();
   });
 });
 
@@ -357,7 +240,7 @@ describe('collections', () => {
   });
 });
 
-describe('collection detail & payment verification', () => {
+describe('collection detail & receipts', () => {
   const payments = [
     {
       _id: 'p1',
@@ -365,11 +248,11 @@ describe('collection detail & payment verification', () => {
       flat: '101',
       resident: 'Aarav',
       amount: 1500,
-      status: 'SUBMITTED',
+      status: 'PAID',
       utr: 'UTR123456789',
+      receiptNo: 'RCT-2026-0001',
       method: 'UPI',
       submittedAt: '2026-11-10T10:00:00Z',
-      screenshotKey: 's1/payments/a.png',
     },
     {
       _id: 'p2',
@@ -377,15 +260,13 @@ describe('collection detail & payment verification', () => {
       flat: '102',
       resident: null,
       amount: 1500,
-      status: 'REJECTED',
-      rejectionReason: 'Blurry',
+      status: 'PENDING',
     },
   ];
   const routes = (extra = {}) => ({
     '/collections/c1': { ...collection(), paymentInfo: {} },
     '/collections/c1/payments': (p) =>
       p?.status ? payments.filter((x) => x.status === p.status) : payments,
-    'PATCH /payments/p1/verify': {},
     ...extra,
   });
   const open = () =>
@@ -394,54 +275,34 @@ describe('collection detail & payment verification', () => {
       route: '/collections/c1',
     });
 
-  it('lists payments with status counts and filters', async () => {
+  it('lists payments with status counts and filters without verification buttons', async () => {
     routeApi(api, routes());
     const user = userEvent.setup();
     open();
     expect(await screen.findByRole('heading', { name: 'Monthly Maintenance' })).toBeInTheDocument();
     expect(screen.getByText('A1-101', { exact: false })).toBeInTheDocument();
-    expect(screen.getByText('Rejected: Blurry')).toBeInTheDocument();
+    expect(screen.getByText(/UTR UTR123456789 · Receipt RCT-2026-0001/)).toBeInTheDocument();
     expect(screen.getByText('· no resident yet')).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText('Filter by status'), 'REJECTED');
+    expect(screen.queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Filter by status'), 'PENDING');
     await waitFor(() => expect(screen.queryByText(/UTR/)).not.toBeInTheDocument());
     await waitFor(() =>
-      expect(api.get).toHaveBeenCalledWith('/collections/c1/payments', { status: 'REJECTED' }),
+      expect(api.get).toHaveBeenCalledWith('/collections/c1/payments', { status: 'PENDING' }),
     );
   });
 
-  it('approves a submitted payment after reviewing the proof', async () => {
-    URL.createObjectURL = vi.fn(() => 'blob:proof');
-    api.fetchBlob.mockResolvedValue(new Blob(['x'], { type: 'image/png' }));
+  it('downloads receipt for paid payments and reports errors', async () => {
     routeApi(api, routes());
     const user = userEvent.setup();
     open();
-    await user.click(await screen.findByRole('button', { name: 'Review' }));
-    expect(screen.getByText('UTR123456789')).toBeInTheDocument();
-    expect(await screen.findByAltText('Payment proof for flat 101')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Approve' }));
-    await waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith('/payments/p1/verify', { decision: 'APPROVED' }),
-    );
-  });
-
-  it('rejecting needs a reason of at least 3 characters', async () => {
-    api.fetchBlob.mockResolvedValue(new Blob(['x'], { type: 'image/png' }));
-    URL.createObjectURL = vi.fn(() => 'blob:proof');
-    routeApi(api, routes());
-    const user = userEvent.setup();
-    open();
-    await user.click(await screen.findByRole('button', { name: 'Review' }));
-    await user.click(screen.getByRole('button', { name: 'Reject' }));
-    await user.click(screen.getByRole('button', { name: 'Confirm reject' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Give a short reason');
-    await user.type(screen.getByLabelText('Reason for rejecting'), 'Amount does not match');
-    await user.click(screen.getByRole('button', { name: 'Confirm reject' }));
-    await waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith('/payments/p1/verify', {
-        decision: 'REJECTED',
-        reason: 'Amount does not match',
-      }),
-    );
+    api.downloadFile.mockResolvedValueOnce(undefined);
+    await user.click(await screen.findByRole('button', { name: 'Download receipt' }));
+    expect(api.downloadFile).toHaveBeenCalledWith('/payments/p1/receipt', 'RCT-2026-0001.pdf');
+    api.downloadFile.mockRejectedValueOnce(apiError('Receipt unavailable', 500));
+    await user.click(screen.getByRole('button', { name: 'Download receipt' }));
+    expect(await screen.findByText('Receipt unavailable')).toBeInTheDocument();
   });
 
   it('exports CSV and reports export errors', async () => {
@@ -657,6 +518,7 @@ describe('bank details & UPI', () => {
       screen.getByLabelText(/QR code image/),
       new File(['x'], 'qr.png', { type: 'image/png' }),
     );
+    expect(await screen.findByAltText('Selected UPI QR code preview')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save payment details' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Saved');
     const form = api.put.mock.calls[0][1];
@@ -694,7 +556,7 @@ describe('audit log', () => {
               _id: `l${p.page}`,
               createdAt: '2026-11-10T10:00:00Z',
               actorName: 'Meenal',
-              action: 'PAYMENT_APPROVED',
+              action: 'PAYMENT_PAID',
               meta: { amount: 1500, reason: undefined },
             },
           ],
@@ -704,7 +566,7 @@ describe('audit log', () => {
     const user = userEvent.setup();
     renderWithProviders(<AuditPage />);
     const row = await screen.findByRole('row', { name: /Meenal/ });
-    expect(within(row).getByText('Payment approved')).toBeInTheDocument();
+    expect(within(row).getByText('Payment paid')).toBeInTheDocument();
     expect(within(row).getByText('amount: 1500')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() =>

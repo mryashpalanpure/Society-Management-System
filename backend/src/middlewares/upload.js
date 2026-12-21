@@ -19,8 +19,11 @@ function sniffMime(buf) {
   return null;
 }
 
+const normalizeMime = (mime) => (mime === 'image/jpg' ? 'image/jpeg' : mime);
+
 const fileFilter = (_req, file, cb) => {
-  if (!MIME_EXT[file.mimetype]) {
+  const mime = normalizeMime(file.mimetype);
+  if (!MIME_EXT[mime]) {
     return cb(
       AppError.badRequest(
         'Only JPG, PNG, WEBP or PDF files are allowed',
@@ -29,6 +32,7 @@ const fileFilter = (_req, file, cb) => {
       ),
     );
   }
+  file.mimetype = mime;
   return cb(null, true);
 };
 

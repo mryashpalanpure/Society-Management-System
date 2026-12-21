@@ -38,7 +38,6 @@ const TONES = {
   APPROVED: 'green',
   RESOLVED: 'green',
   CLOSED: 'gray',
-  SUBMITTED: 'blue',
   IN_PROGRESS: 'blue',
   OPEN: 'amber',
   PENDING: 'amber',

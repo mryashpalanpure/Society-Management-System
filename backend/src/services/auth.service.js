@@ -6,7 +6,6 @@ const {
   signAccessToken,
   signRefreshToken,
   verifyRefreshToken,
-  verifyOtpProof,
   newJti,
 } = require('../utils/tokens');
 const {
@@ -16,12 +15,12 @@ const {
   flatRepo,
   refreshTokenRepo,
 } = require('../repositories');
+const { findOrCreateBuilding, findOrCreateFlat } = require('./building.service');
+const { ensureFlatPayments } = require('./collection.service');
 const notifications = require('./notification.service');
 const { toPublicUser } = require('./serializers');
 
 const BLOCKED_STATUS = {
-  PENDING: ['Your account is awaiting secretary approval', 'ACCOUNT_PENDING'],
-  REJECTED: ['Your registration was rejected by the secretary', 'ACCOUNT_REJECTED'],
   SUSPENDED: ['Your account is suspended', 'ACCOUNT_SUSPENDED'],
 };
 
@@ -43,7 +42,6 @@ async function registerSociety({ society, secretary }) {
   }
   const created = await societyRepo.create({
     ...society,
-    status: env.AUTO_APPROVE_SOCIETIES ? 'APPROVED' : 'PENDING',
     secretary: { name: secretary.name, email: secretary.email, mobile: secretary.mobile },
   });
   try {
@@ -64,68 +62,49 @@ async function registerSociety({ society, secretary }) {
   }
 }
 
-function resolveMobileVerification(payload) {
-  if (!payload.otpToken) {
-    if (env.OTP_REQUIRED)
-      throw AppError.badRequest('Mobile OTP verification is required', undefined, 'OTP_REQUIRED');
-    return false;
-  }
-  try {
-    return verifyOtpProof(payload.otpToken).mobile === payload.mobile;
-  } catch {
-    throw AppError.badRequest(
-      'OTP verification expired, please verify again',
-      undefined,
-      'OTP_INVALID',
-    );
-  }
-}
-
 async function registerResident(payload) {
-  const mobileVerified = resolveMobileVerification(payload);
-  const { societyId, buildingId, flatId } = payload;
+  const { societyId, buildingName, flatNumber } = payload;
 
   const society = await societyRepo.findById(societyId);
-  if (!society || society.status !== 'APPROVED')
-    throw AppError.badRequest('Society not found or not approved yet');
+  if (!society) throw AppError.badRequest('Society not found');
 
-  const [building, flat] = await Promise.all([
-    buildingRepo.findById(societyId, buildingId),
-    flatRepo.findOne(societyId, { _id: flatId, buildingId }),
-  ]);
-  if (!building || !flat) throw AppError.badRequest('Invalid building or flat selection');
+  if (await userRepo.emailOrUsernameTaken(payload.email, payload.username)) {
+    throw AppError.conflict('Email or username is already registered', 'ACCOUNT_EXISTS');
+  }
+
+  const building = await findOrCreateBuilding(societyId, buildingName);
+  const flat = await findOrCreateFlat(societyId, building._id, flatNumber);
 
   if (
     await userRepo.exists(societyId, {
-      flatId,
+      flatId: flat._id,
       role: 'MEMBER',
       status: { $in: ['PENDING', 'ACTIVE'] },
     })
   ) {
     throw AppError.conflict('This flat already has a registered resident', 'FLAT_TAKEN');
   }
-  if (await userRepo.emailOrUsernameTaken(payload.email)) {
-    throw AppError.conflict('Email is already registered', 'ACCOUNT_EXISTS');
-  }
 
   const user = await userRepo.create(societyId, {
     role: 'MEMBER',
-    status: 'PENDING',
+    status: 'ACTIVE',
     name: payload.name,
     email: payload.email,
+    username: payload.username,
     mobile: payload.mobile,
-    mobileVerified,
-    buildingId,
-    flatId,
+    buildingId: building._id,
+    flatId: flat._id,
     family: payload.family,
     emergencyContact: payload.emergencyContact,
     passwordHash: await hashPassword(payload.password),
   });
 
+  await ensureFlatPayments(societyId, building._id, flat._id);
+
   const secretaries = await notifications.secretariesOf(societyId);
   await notifications.fanOut(societyId, secretaries, {
-    title: 'New resident awaiting approval',
-    body: `${payload.name} (${building.name}-${flat.number}) has registered.`,
+    title: 'New resident registered',
+    body: `${payload.name} (${building.name}-${flat.number}) has joined the society.`,
     type: 'MEMBER',
     refId: user._id,
   });
@@ -140,11 +119,8 @@ async function login({ login: identifier, password }) {
   if (BLOCKED_STATUS[user.status]) throw AppError.forbidden(...BLOCKED_STATUS[user.status]);
   if (user.societyId) {
     const society = await societyRepo.findById(user.societyId);
-    if (!society || society.status !== 'APPROVED') {
-      throw AppError.forbidden(
-        'Your society is awaiting platform approval',
-        'SOCIETY_NOT_APPROVED',
-      );
+    if (!society) {
+      throw AppError.forbidden('Society not found', 'SOCIETY_NOT_FOUND');
     }
   }
   return { user: toPublicUser(user), ...stripJti(await issueTokens(user)) };
@@ -196,7 +172,6 @@ async function me(userId) {
       _id: society._id,
       name: society.name,
       city: society.city,
-      status: society.status,
     };
     const [building, flat] = await Promise.all([
       user.buildingId ? buildingRepo.findById(user.societyId, user.buildingId) : null,

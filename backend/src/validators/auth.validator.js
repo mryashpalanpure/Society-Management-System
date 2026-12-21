@@ -40,13 +40,13 @@ const emergencyContact = z.object({
 const registerResident = z
   .object({
     societyId: objectId,
-    buildingId: objectId,
-    flatId: objectId,
+    buildingName: z.string().trim().min(1, 'Enter your building name').max(40),
+    flatNumber: z.string().trim().min(1, 'Enter your flat number').max(10),
     name: name(),
     email,
+    username,
     password,
     mobile,
-    otpToken: z.string().optional(),
     family,
     emergencyContact,
   })
@@ -60,16 +60,12 @@ const login = z.object({
   password: z.string().min(1).max(128),
 });
 const refresh = z.object({ refreshToken: z.string().min(20) });
-const otpSend = z.object({ mobile });
-const otpVerify = z.object({ mobile, code: z.string().regex(/^\d{6}$/, 'OTP must be 6 digits') });
 
 module.exports = {
   registerSociety,
   registerResident,
   login,
   refresh,
-  otpSend,
-  otpVerify,
   family,
   emergencyContact,
 };

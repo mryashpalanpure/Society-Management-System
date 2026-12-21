@@ -14,81 +14,28 @@ import FamilyForm, { emptyFamilyValues } from '../../components/FamilyForm';
 import { Button, Field, FormError, Select } from '../../components/ui';
 import AuthShell from './AuthShell';
 
-/** Optional mobile OTP verification, shown under the mobile field. */
-export function MobileOtp({ mobile, verified, onVerified }) {
-  const [code, setCode] = useState('');
-  const [hint, setHint] = useState('');
-  const [error, setError] = useState('');
-  const [sent, setSent] = useState(false);
-
-  if (verified)
-    return <p className="mt-2 text-sm font-semibold text-emerald-700">✓ Mobile number verified</p>;
-
-  const send = async () => {
-    setError('');
-    try {
-      const res = await post('/auth/otp/send', { mobile });
-      setSent(true);
-      setHint(res.devOtp ? `Dev mode - your OTP is ${res.devOtp}` : 'OTP sent by SMS');
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  };
-  const verify = async () => {
-    setError('');
-    try {
-      const res = await post('/auth/otp/verify', { mobile, code });
-      onVerified(res.otpToken);
-    } catch (err) {
-      setError(errorMessage(err));
-    }
-  };
-
-  return (
-    <div className="mt-3 space-y-2 rounded-xl bg-ink-50 p-3">
-      <p className="text-sm text-ink-500">Optional: verify this number with an OTP.</p>
-      <Button variant="secondary" onClick={send} disabled={!/^[6-9]\d{9}$/.test(mobile)}>
-        Send OTP
-      </Button>
-      {sent && (
-        <div className="flex flex-wrap items-end gap-2">
-          <Field
-            label="OTP code"
-            inputMode="numeric"
-            maxLength={6}
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-          />
-          <Button onClick={verify} disabled={code.length !== 6}>
-            Verify
-          </Button>
-        </div>
-      )}
-      {hint && <p className="text-xs text-ink-500">{hint}</p>}
-      <FormError error={error} />
-    </div>
-  );
-}
-
 const initialAccount = {
   societyId: '',
-  buildingId: '',
-  flatId: '',
+  buildingName: '',
+  flatNumber: '',
   name: '',
   email: '',
+  username: '',
   password: '',
 };
 
 export function validateAccount(a) {
   const errors = {};
   if (!a.societyId) errors.societyId = 'Select your society';
-  if (!a.buildingId) errors.buildingId = 'Select your building';
-  if (!a.flatId) errors.flatId = 'Select your flat';
+  if (!a.buildingName.trim()) errors.buildingName = 'Enter your building name';
+  if (!a.flatNumber.trim()) errors.flatNumber = 'Enter your flat number';
   const checks = {
     name: validateRequired(a.name, 'Your name'),
     email: validateEmail(a.email),
     password: validatePassword(a.password),
   };
+  if (!/^[a-zA-Z0-9_.]{4,30}$/.test((a.username || '').trim()))
+    checks.username = 'Username: 4-30 letters, numbers, dot or underscore';
   Object.entries(checks).forEach(([k, msg]) => msg && (errors[k] = msg));
   return errors;
 }
@@ -96,7 +43,6 @@ export function validateAccount(a) {
 export default function RegisterResidentPage() {
   const [account, setAccount] = useState(initialAccount);
   const [family, setFamily] = useState(emptyFamilyValues());
-  const [otpToken, setOtpToken] = useState('');
   const [errors, setErrors] = useState({});
   const [apiError, setApiError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -106,25 +52,10 @@ export default function RegisterResidentPage() {
     queryKey: ['public', 'societies'],
     queryFn: () => get('/public/societies'),
   });
-  const buildings = useQuery({
-    queryKey: ['public', 'buildings', account.societyId],
-    queryFn: () => get(`/public/societies/${account.societyId}/buildings`),
-    enabled: Boolean(account.societyId),
-  });
-  const flats = useQuery({
-    queryKey: ['public', 'flats', account.buildingId],
-    queryFn: () =>
-      get(`/public/societies/${account.societyId}/buildings/${account.buildingId}/flats`),
-    enabled: Boolean(account.buildingId),
-  });
 
   const setAcc = (key) => (e) => setAccount({ ...account, [key]: e.target.value });
-  const pickSociety = (e) =>
-    setAccount({ ...account, societyId: e.target.value, buildingId: '', flatId: '' });
-  const pickBuilding = (e) => setAccount({ ...account, buildingId: e.target.value, flatId: '' });
   const patchFamily = (patch) => {
     setFamily({ ...family, ...patch });
-    if (patch.mobile !== undefined) setOtpToken('');
   };
 
   const submit = async (e) => {
@@ -138,12 +69,12 @@ export default function RegisterResidentPage() {
     try {
       await post('/auth/register', {
         societyId: account.societyId,
-        buildingId: account.buildingId,
-        flatId: account.flatId,
+        buildingName: account.buildingName.trim(),
+        flatNumber: account.flatNumber.trim(),
         name: account.name.trim(),
         email: account.email.trim(),
+        username: account.username.trim(),
         password: account.password,
-        ...(otpToken ? { otpToken } : {}),
         ...familyPayload(family),
       });
       setDone(true);
@@ -156,14 +87,14 @@ export default function RegisterResidentPage() {
 
   if (done) {
     return (
-      <AuthShell title="Registration received">
+      <AuthShell title="Registration complete">
         <div className="card space-y-3">
-          <p className="font-semibold text-emerald-700">Your secretary will review your request.</p>
+          <p className="font-semibold text-emerald-700">Your account is registered and active.</p>
           <p className="text-ink-500">
-            You can sign in as soon as it is approved - you will get an email and an in-app alert.
+            You can sign in right away with your email or username and password.
           </p>
           <Link className="font-semibold text-brand-700 underline" to="/login">
-            Back to sign in
+            Go to sign in
           </Link>
         </div>
       </AuthShell>
@@ -173,7 +104,7 @@ export default function RegisterResidentPage() {
   return (
     <AuthShell
       title="Register your flat"
-      subtitle="Pick your society, building and flat, then tell us about your family."
+      subtitle="Select your society, enter your building and flat details, then tell us about your family."
       wide
     >
       <form onSubmit={submit} noValidate className="space-y-8">
@@ -184,7 +115,7 @@ export default function RegisterResidentPage() {
             label="Society"
             value={account.societyId}
             error={errors.societyId}
-            onChange={pickSociety}
+            onChange={setAcc('societyId')}
           >
             <option value="">{societies.isPending ? 'Loading…' : 'Select society'}</option>
             {(societies.data || []).map((s) => (
@@ -193,35 +124,22 @@ export default function RegisterResidentPage() {
               </option>
             ))}
           </Select>
-          <Select
-            label="Building"
-            value={account.buildingId}
-            error={errors.buildingId}
-            onChange={pickBuilding}
-            disabled={!account.societyId}
-          >
-            <option value="">Select building</option>
-            {(buildings.data || []).map((b) => (
-              <option key={b._id} value={b._id}>
-                {b.name}
-              </option>
-            ))}
-          </Select>
-          <Select
-            label="Flat"
-            value={account.flatId}
-            error={errors.flatId}
-            onChange={setAcc('flatId')}
-            disabled={!account.buildingId}
-          >
-            <option value="">Select flat</option>
-            {(flats.data || []).map((f) => (
-              <option key={f._id} value={f._id} disabled={f.occupied}>
-                {f.number}
-                {f.occupied ? ' (taken)' : ''}
-              </option>
-            ))}
-          </Select>
+          <Field
+            label="Building name"
+            placeholder="e.g. A1"
+            maxLength={40}
+            value={account.buildingName}
+            error={errors.buildingName}
+            onChange={setAcc('buildingName')}
+          />
+          <Field
+            label="Flat number"
+            placeholder="e.g. 101"
+            maxLength={10}
+            value={account.flatNumber}
+            error={errors.flatNumber}
+            onChange={setAcc('flatNumber')}
+          />
         </fieldset>
 
         <fieldset className="grid gap-4 sm:grid-cols-2">
@@ -241,23 +159,27 @@ export default function RegisterResidentPage() {
             onChange={setAcc('email')}
           />
           <Field
+            label="Username"
+            autoComplete="username"
+            value={account.username}
+            error={errors.username}
+            onChange={setAcc('username')}
+          />
+          <Field
             label="Password"
             type="password"
             autoComplete="new-password"
-            className="sm:col-span-2"
             value={account.password}
             error={errors.password}
             onChange={setAcc('password')}
           />
         </fieldset>
 
-        <FamilyForm values={family} onChange={patchFamily} errors={errors.family || {}}>
-          <MobileOtp mobile={family.mobile} verified={Boolean(otpToken)} onVerified={setOtpToken} />
-        </FamilyForm>
+        <FamilyForm values={family} onChange={patchFamily} errors={errors.family || {}} />
 
         <div className="flex items-center gap-4">
           <Button type="submit" loading={busy}>
-            Send for approval
+            Register flat
           </Button>
           <Link className="text-sm font-semibold text-brand-700 underline" to="/login">
             I already have an account

@@ -82,17 +82,16 @@ export default function RegisterSocietyPage() {
 
   if (done) {
     return (
-      <AuthShell title="Society submitted">
+      <AuthShell title="Society registered">
         <div className="card space-y-3">
           <p className="font-semibold text-emerald-700">
-            Thank you! Your society is awaiting platform approval.
+            Your society is registered and ready to use.
           </p>
           <p className="text-ink-500">
-            You will get an email once it is approved. After that you can sign in and add your
-            buildings and flats.
+            You can sign in now and start adding your buildings and flats.
           </p>
           <Link className="font-semibold text-brand-700 underline" to="/login">
-            Back to sign in
+            Go to sign in
           </Link>
         </div>
       </AuthShell>
@@ -102,7 +101,7 @@ export default function RegisterSocietyPage() {
   return (
     <AuthShell
       title="Register your society"
-      subtitle="The platform admin reviews every society before it goes live."
+      subtitle="Create your society and secretary account to get started right away."
       wide
     >
       <form onSubmit={submit} noValidate className="space-y-8">
@@ -175,7 +174,7 @@ export default function RegisterSocietyPage() {
         </fieldset>
         <div className="flex items-center gap-4">
           <Button type="submit" loading={busy}>
-            Submit for approval
+            Register society
           </Button>
           <Link className="text-sm font-semibold text-brand-700 underline" to="/login">
             I already have an account

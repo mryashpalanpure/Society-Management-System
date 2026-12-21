@@ -17,8 +17,6 @@ module.exports = {
   notificationRepo: make('Notification'),
   pushRepo: make('PushSubscription'),
   complaintRepo: make('Complaint'),
-  pollRepo: make('Poll'),
-  pollVoteRepo: make('PollVote'),
   emergencyRepo: make('EmergencyService'),
   auditRepo: make('AuditLog'),
 };

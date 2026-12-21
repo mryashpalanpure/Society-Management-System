@@ -61,8 +61,6 @@ async function seed() {
       email: 'secretary@prayosha.example',
       mobile: '9822012345',
     },
-    status: 'APPROVED',
-    reviewedAt: new Date(),
     bankDetails: {
       accountName: 'Prayosha Prime A CHS',
       accountNumber: '123456789012',
@@ -96,18 +94,17 @@ async function seed() {
   const flats = await m.Flat.insertMany(flatDocs);
   const flatsOf = (b) => flats.filter((f) => String(f.buildingId) === String(b._id));
 
-  // 15 ACTIVE residents (3 per building) + 2 PENDING registrations
+  // 17 ACTIVE residents
   const residents = [];
   for (let i = 0; i < RESIDENTS.length; i += 1) {
     const [name, emName, emRel] = RESIDENTS[i];
-    const pending = i >= 15;
-    const b = buildings[pending ? i - 15 : Math.floor(i / 3)];
-    const flat = flatsOf(b)[pending ? 5 : i % 3];
+    const b = buildings[Math.floor(i / 4) % buildings.length];
+    const flat = flatsOf(b)[i % 4];
 
     residents.push(
       await m.User.create({
         role: 'MEMBER',
-        status: pending ? 'PENDING' : 'ACTIVE',
+        status: 'ACTIVE',
         societyId,
         name,
         email: `${name.toLowerCase().replace(' ', '.')}@example.com`,
@@ -132,8 +129,6 @@ async function seed() {
           relation: emRel,
           mobile: `97${String(20000000 + i * 1357).slice(0, 8)}`,
         },
-        approvedBy: pending ? undefined : secretary._id,
-        approvedAt: pending ? undefined : new Date(),
       }),
     );
   }
@@ -193,29 +188,18 @@ async function seed() {
     );
   const proof = (i) => ({ utr: `SEEDUTR${String(100000 + i)}`, submittedAt: daysFromNow(-3) });
   for (let i = 0; i < active.length; i += 1) {
-    if (i < 6)
+    if (i < 9)
       await settle(active[i], chanda, {
         ...proof(i),
         status: 'PAID',
-        verifiedBy: secretary._id,
         verifiedAt: daysFromNow(-2),
         receiptNo: `RCT-SEED-${1000 + i}`,
-      });
-    else if (i < 9) await settle(active[i], chanda, { ...proof(i), status: 'SUBMITTED' });
-    else if (i === 9)
-      await settle(active[i], chanda, {
-        ...proof(i),
-        status: 'REJECTED',
-        rejectionReason: 'Amount does not match the screenshot',
-        verifiedBy: secretary._id,
-        verifiedAt: daysFromNow(-1),
       });
 
     if (i < 4)
       await settle(active[i], maintenance, {
         ...proof(i + 50),
         status: 'PAID',
-        verifiedBy: secretary._id,
         verifiedAt: new Date(),
         receiptNo: `RCT-SEED-${2000 + i}`,
       });
@@ -303,22 +287,6 @@ async function seed() {
     ].map((e) => ({ ...e, societyId, createdBy: secretary._id })),
   );
 
-  const poll = await m.Poll.create({
-    societyId,
-    question: 'Which colour should we paint the lobby?',
-    options: [{ text: 'Warm white' }, { text: 'Soft grey' }, { text: 'Light beige' }],
-    closesAt: daysFromNow(5),
-    createdBy: secretary._id,
-  });
-  await m.PollVote.insertMany(
-    active.slice(0, 5).map((r, i) => ({
-      societyId,
-      pollId: poll._id,
-      userId: r._id,
-      optionId: poll.options[i % 3]._id,
-    })),
-  );
-
   await m.Complaint.create({
     societyId,
     userId: active[0]._id,
@@ -331,6 +299,7 @@ async function seed() {
       {
         userId: secretary._id,
         userName: secretary.name,
+        userRole: secretary.role,
         text: 'Plumber has been informed.',
         at: new Date(),
       },

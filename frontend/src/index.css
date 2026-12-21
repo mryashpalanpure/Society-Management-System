@@ -7,7 +7,7 @@
     @apply bg-ink-50 text-ink-900 antialiased;
   }
   body {
-    @apply font-sans text-[15px] leading-relaxed;
+    @apply overflow-x-hidden font-sans text-[15px] leading-relaxed;
   }
   h1,
   h2,
@@ -22,12 +22,15 @@
 
 @layer components {
   .card {
-    @apply rounded-2xl border border-ink-100 bg-white p-5 shadow-card;
+    @apply rounded-2xl border border-ink-100/90 bg-white p-4 shadow-card transition-shadow sm:p-5;
   }
   .input {
-    @apply w-full rounded-xl border border-ink-200 bg-white px-3.5 py-2.5 text-ink-900 placeholder:text-ink-300 transition focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100 disabled:bg-ink-50;
+    @apply w-full rounded-xl border border-ink-200 bg-white px-3.5 py-2.5 text-sm text-ink-900 placeholder:text-ink-300 transition focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100 disabled:bg-ink-50 disabled:text-ink-500 sm:text-[15px];
   }
   .input-error {
     @apply border-red-400 focus:border-red-500 focus:ring-red-100;
+  }
+  .skeleton {
+    @apply animate-pulse rounded-xl bg-ink-100;
   }
 }

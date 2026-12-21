@@ -14,15 +14,6 @@ const societySchema = new Schema(
       email: { type: String, required: true, lowercase: true, trim: true },
       mobile: { type: String, required: true },
     },
-    status: {
-      type: String,
-      enum: ['PENDING', 'APPROVED', 'REJECTED'],
-      default: 'PENDING',
-      index: true,
-    },
-    rejectionReason: String,
-    reviewedBy: { type: Schema.Types.ObjectId, ref: 'User' },
-    reviewedAt: Date,
     bankDetails: {
       accountName: String,
       accountNumber: String,

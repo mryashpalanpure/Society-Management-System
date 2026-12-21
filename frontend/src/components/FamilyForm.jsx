@@ -27,7 +27,7 @@ export const valuesFromUser = (user) => ({
 
 /**
  * Controlled family section: compulsory mobile, head of family, member rows (name/age/relation)
- * and the compulsory emergency contact. `children` renders under the mobile field (OTP controls).
+ * and the compulsory emergency contact.
  */
 export default function FamilyForm({ values, onChange, errors = {}, children }) {
   const setMember = (index, patch) =>

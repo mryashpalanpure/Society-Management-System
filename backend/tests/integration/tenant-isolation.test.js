@@ -13,7 +13,7 @@ const {
   residentPayload,
   PNG,
 } = require('../helpers/factories');
-const { Building, Payment, Collection, User } = require('../../src/models');
+const { Building, Payment, Collection, User, Society } = require('../../src/models');
 
 async function world() {
   const a = await makeSociety({ name: 'Alpha Heights' });
@@ -36,14 +36,6 @@ async function world() {
     .set(auth(bm.token))
     .send({ title: 'Bravo complaint', description: 'Only Bravo should see this' });
   await api()
-    .post('/api/v1/polls')
-    .set(auth(b.token))
-    .send({
-      question: 'Bravo secret poll?',
-      options: ['yes', 'no'],
-      closesAt: new Date(Date.now() + 86400000).toISOString(),
-    });
-  await api()
     .post('/api/v1/emergency')
     .set(auth(b.token))
     .send({ title: 'Bravo Plumber', phone: '9876543210' });
@@ -64,9 +56,9 @@ describe('list endpoints never leak another society', () => {
     '/announcements',
     '/expenses',
     '/complaints',
-    '/polls',
     '/notifications',
     '/emergency',
+    '/emergency/contacts',
     '/audit-logs',
     '/collections/defaulters',
     '/society',
@@ -86,8 +78,8 @@ describe('list endpoints never leak another society', () => {
     '/collections',
     '/announcements',
     '/complaints',
-    '/polls',
     '/emergency',
+    '/emergency/contacts',
     '/payments/mine',
     '/notifications',
   ])('GET %s as member of Alpha', async (path) => {
@@ -111,20 +103,10 @@ describe("guessing another society's ids always ends in 404 / 400", () => {
     const t = auth(w.a.token);
     const checks = [
       api().get(`/api/v1/members/${w.bm.user._id}`).set(t),
-      api().patch(`/api/v1/members/${w.bm.user._id}/review`).set(t).send({ decision: 'APPROVE' }),
       api().get(`/api/v1/collections/${w.bc._id}`).set(t),
       api().get(`/api/v1/collections/${w.bc._id}/payments`).set(t),
       api().get(`/api/v1/collections/${w.bc._id}/export`).set(t),
-      api()
-        .patch(`/api/v1/payments/${w.bPayment._id}/verify`)
-        .set(t)
-        .send({ decision: 'APPROVED' }),
       api().get(`/api/v1/payments/${w.bPayment._id}/receipt`).set(t),
-      api().get(`/api/v1/buildings/${w.b.buildings.A1._id}/flats`).set(t),
-      api()
-        .post(`/api/v1/buildings/${w.b.buildings.A1._id}/flats`)
-        .set(t)
-        .send({ floors: 1, flatsPerFloor: 1 }),
     ];
     const results = await Promise.all(checks);
     results.forEach((r, i) => expect([i, r.status]).toEqual([i, 404]));
@@ -156,19 +138,6 @@ describe("guessing another society's ids always ends in 404 / 400", () => {
     expect(
       (
         await api()
-          .post('/api/v1/polls')
-          .set(t)
-          .send({
-            question: 'Sneaky poll?',
-            options: ['a', 'b'],
-            closesAt: '2031-01-01',
-            buildingIds: foreign,
-          })
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await api()
           .post('/api/v1/emergency')
           .set(t)
           .send({ title: 'Sneaky', phone: '9876543210', buildingId: foreign[0] })
@@ -176,7 +145,7 @@ describe("guessing another society's ids always ends in 404 / 400", () => {
     ).toBe(400);
   });
 
-  it('members of Alpha cannot act on Bravo payments, complaints or polls', async () => {
+  it('members of Alpha cannot act on Bravo payments or complaints', async () => {
     const w = await world();
     const t = auth(w.am.token);
     const submit = await api()
@@ -194,26 +163,17 @@ describe("guessing another society's ids always ends in 404 / 400", () => {
           .send({ text: 'hi' })
       ).status,
     ).toBe(404);
-    const bPoll = (await api().get('/api/v1/polls').set(auth(w.bm.token))).body.data[0];
-    expect(
-      (
-        await api()
-          .post(`/api/v1/polls/${bPoll._id}/vote`)
-          .set(t)
-          .send({ optionId: bPoll.options[0]._id })
-      ).status,
-    ).toBe(404);
   });
 
-  it('resident registration cannot mix buildings/flats of different societies', async () => {
+  it('resident registration scopes auto-created buildings and flats to the selected society', async () => {
     const w = await world();
-    const mixed = residentPayload(w.a, {
-      buildingId: String(w.b.buildings.A1._id),
-      flatId: String(w.b.flats.A1[1]._id),
-    });
-    expect((await api().post('/api/v1/auth/register').send(mixed)).status).toBe(400);
-    const sneaky = residentPayload(w.a, { flatId: String(w.b.flats.A1[1]._id) });
-    expect((await api().post('/api/v1/auth/register').send(sneaky)).status).toBe(400);
+    const res = await api()
+      .post('/api/v1/auth/register')
+      .send(residentPayload(w.a, { buildingName: 'Z9', flatNumber: '909' }));
+    expect(res.status).toBe(201);
+    expect(String(res.body.data.societyId)).toBe(String(w.a.society._id));
+    expect(await Building.countDocuments({ societyId: w.b.society._id, name: 'Z9' })).toBe(0);
+    expect(await Building.countDocuments({ societyId: w.a.society._id, name: 'Z9' })).toBe(1);
   });
 });
 
@@ -221,12 +181,11 @@ describe('client supplied tenant data is ignored', () => {
   it('societyId in body or query does not change the tenant', async () => {
     const w = await world();
     const res = await api()
-      .post('/api/v1/buildings?societyId=' + w.b.society._id)
+      .post('/api/v1/emergency?societyId=' + w.b.society._id)
       .set(auth(w.a.token))
-      .send({ name: 'Intruder', societyId: String(w.b.society._id) });
+      .send({ title: 'Intruder', phone: '9876543210', societyId: String(w.b.society._id) });
     expect(res.status).toBe(201);
     expect(String(res.body.data.societyId)).toBe(String(w.a.society._id));
-    expect(await Building.countDocuments({ societyId: w.b.society._id, name: 'Intruder' })).toBe(0);
     const list = await api()
       .get(`/api/v1/buildings?societyId=${w.b.society._id}`)
       .set(auth(w.a.token));
@@ -256,7 +215,17 @@ describe('client supplied tenant data is ignored', () => {
       { expiresIn: '5m' },
     );
     expect(
-      (await api().post('/api/v1/buildings').set(auth(forged)).send({ name: 'Nope' })).status,
+      (
+        await api()
+          .post('/api/v1/collections')
+          .set(auth(forged))
+          .send({
+            title: 'Nope',
+            type: 'MAINTENANCE',
+            amount: 500,
+            dueDate: new Date().toISOString(),
+          })
+      ).status,
     ).toBe(403);
   });
 });
@@ -276,7 +245,7 @@ describe('file isolation', () => {
   });
 });
 
-describe('platform admin and unapproved tenants', () => {
+describe('platform admin and missing tenants', () => {
   it('admin token cannot enter tenant routes', async () => {
     const w = await world();
     const admin = await makeAdmin();
@@ -285,16 +254,17 @@ describe('platform admin and unapproved tenants', () => {
     );
   });
 
-  it("a pending society's secretary token is refused on tenant routes", async () => {
-    const pending = await makeSociety({ status: 'PENDING' });
+  it("a secretary token for a deleted society is refused on tenant routes", async () => {
+    const s = await makeSociety();
+    await Society.deleteOne({ _id: s.society._id });
     const token = jwt.sign(
-      { sub: String(pending.secretary._id), role: 'SECRETARY' },
+      { sub: String(s.secretary._id), role: 'SECRETARY' },
       process.env.JWT_ACCESS_SECRET,
       { expiresIn: '5m' },
     );
     const res = await api().get('/api/v1/members').set(auth(token));
     expect(res.status).toBe(403);
-    expect(res.body.error.code).toBe('SOCIETY_NOT_APPROVED');
+    expect(res.body.error.code).toBe('SOCIETY_NOT_FOUND');
   });
 
   it('data rows really carry the right societyId in the database', async () => {

@@ -1,88 +1,25 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { downloadFile, errorMessage, patch } from '../../lib/api';
-import { useGet, useMutate } from '../../hooks/useApi';
-import { formatDate, formatDateTime, formatINR, labelize } from '../../lib/format';
-import SecureFile from '../../components/SecureFile';
+import { downloadFile, errorMessage } from '../../lib/api';
+import { useGet } from '../../hooks/useApi';
+import { formatDate, formatINR, labelize } from '../../lib/format';
 import {
   Async,
   Button,
   Card,
   EmptyState,
-  Field,
   FormError,
   PageHeader,
   Select,
   StatusBadge,
 } from '../../components/ui';
 
-const STATUSES = ['PENDING', 'SUBMITTED', 'PAID', 'REJECTED', 'OVERDUE'];
-
-/** Verification panel for one SUBMITTED payment: proof, UTR, approve / reject with reason. */
-export function VerifyPanel({ payment }) {
-  const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState('');
-  const [error, setError] = useState('');
-  const verify = useMutate((body) => patch(`/payments/${payment._id}/verify`, body), {
-    invalidate: [['collection-payments'], ['collections']],
-    onError: (e) => setError(errorMessage(e)),
-  });
-  const reject = () =>
-    reason.trim().length >= 3
-      ? verify.mutate({ decision: 'REJECTED', reason: reason.trim() })
-      : setError('Give a short reason (3+ characters)');
-
-  return (
-    <div className="mt-3 grid gap-4 rounded-xl bg-ink-50 p-4 sm:grid-cols-[1fr_auto]">
-      <div className="space-y-1 text-sm">
-        <p>
-          <span className="font-semibold">UTR:</span> {payment.utr}
-        </p>
-        <p>
-          <span className="font-semibold">Method:</span> {labelize(payment.method)} · Submitted{' '}
-          {formatDateTime(payment.submittedAt)}
-        </p>
-        <SecureFile
-          fileKey={payment.screenshotKey}
-          alt={`Payment proof for flat ${payment.flat}`}
-        />
-      </div>
-      <div className="min-w-[220px] space-y-3">
-        <FormError error={error} />
-        {rejecting && (
-          <Field
-            label="Reason for rejecting"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-          />
-        )}
-        <div className="flex gap-2">
-          <Button
-            loading={verify.isPending}
-            onClick={() => verify.mutate({ decision: 'APPROVED' })}
-          >
-            Approve
-          </Button>
-          {rejecting ? (
-            <Button variant="danger" onClick={reject}>
-              Confirm reject
-            </Button>
-          ) : (
-            <Button variant="secondary" onClick={() => setRejecting(true)}>
-              Reject
-            </Button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
+const STATUSES = ['PENDING', 'PAID', 'OVERDUE'];
 
 export default function CollectionDetailPage() {
   const { id } = useParams();
   const [status, setStatus] = useState('');
-  const [openId, setOpenId] = useState(null);
-  const [exportError, setExportError] = useState('');
+  const [actionError, setActionError] = useState('');
   const collection = useGet(['collection', id], `/collections/${id}`);
   const payments = useGet(
     ['collection-payments', id],
@@ -92,8 +29,13 @@ export default function CollectionDetailPage() {
 
   const exportCsv = () =>
     downloadFile(`/collections/${id}/export`, 'collection.csv').catch((e) =>
-      setExportError(errorMessage(e)),
+      setActionError(errorMessage(e)),
     );
+  const downloadReceipt = (payment) =>
+    downloadFile(
+      `/payments/${payment._id}/receipt`,
+      `${payment.receiptNo || 'receipt'}.pdf`,
+    ).catch((e) => setActionError(errorMessage(e)));
 
   return (
     <Async query={collection}>
@@ -113,11 +55,15 @@ export default function CollectionDetailPage() {
               </>
             }
           />
-          <FormError error={exportError} />
+          <FormError error={actionError} />
           <div className="mb-5 flex flex-wrap gap-2">
             {STATUSES.map((s) => (
-              <span key={s} className="rounded-full bg-white px-3 py-1 text-sm ring-1 ring-ink-200">
-                {labelize(s)}: <strong>{c.stats?.byStatus?.[s] ?? 0}</strong>
+              <span
+                key={s}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-sm shadow-sm ring-1 ring-ink-200"
+              >
+                <span className="text-ink-500">{labelize(s)}:</span>
+                <strong className="tabular-nums text-ink-900">{c.stats?.byStatus?.[s] ?? 0}</strong>
               </span>
             ))}
           </div>
@@ -139,34 +85,34 @@ export default function CollectionDetailPage() {
             {(rows) => (
               <div className="space-y-3">
                 {rows.map((p) => (
-                  <Card key={p._id} className="!p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="font-bold">
+                  <Card key={p._id} className="!p-4 transition hover:border-brand-200">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="font-bold text-ink-900">
                           {p.building}-{p.flat}{' '}
                           <span className="font-normal text-ink-500">
                             {p.resident ? `· ${p.resident}` : '· no resident yet'}
                           </span>
                         </p>
-                        {p.rejectionReason && (
-                          <p className="text-sm text-red-700">Rejected: {p.rejectionReason}</p>
+                        {p.utr && (
+                          <p className="mt-0.5 break-all text-xs text-ink-500">
+                            UTR {p.utr}
+                            {p.receiptNo ? ` · Receipt ${p.receiptNo}` : ''}
+                          </p>
                         )}
                       </div>
-                      <div className="flex items-center gap-3">
-                        <span className="font-semibold">{formatINR(p.amount)}</span>
+                      <div className="flex flex-wrap items-center gap-2.5 sm:justify-end">
+                        <span className="font-display font-bold tabular-nums text-ink-900">
+                          {formatINR(p.amount)}
+                        </span>
                         <StatusBadge status={p.status} />
-                        {p.status === 'SUBMITTED' && (
-                          <Button
-                            variant="secondary"
-                            aria-expanded={openId === p._id}
-                            onClick={() => setOpenId(openId === p._id ? null : p._id)}
-                          >
-                            Review
+                        {p.status === 'PAID' && (
+                          <Button variant="accent" onClick={() => downloadReceipt(p)}>
+                            Download receipt
                           </Button>
                         )}
                       </div>
                     </div>
-                    {openId === p._id && <VerifyPanel payment={p} />}
                   </Card>
                 ))}
               </div>

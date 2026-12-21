@@ -113,10 +113,6 @@ describe('tokens', () => {
     expect(() => tokens.verifyAccessToken(refresh)).toThrow();
     expect(tokens.verifyRefreshToken(refresh).sub).toBe(user._id);
   });
-  it('otp proof has a purpose', () => {
-    expect(tokens.verifyOtpProof(tokens.signOtpProof('9876543210')).mobile).toBe('9876543210');
-    expect(() => tokens.verifyOtpProof(tokens.signAccessToken(user))).toThrow();
-  });
   it('sha256 is deterministic', () => {
     expect(tokens.sha256('a')).toBe(tokens.sha256('a'));
     expect(tokens.sha256('a')).toHaveLength(64);

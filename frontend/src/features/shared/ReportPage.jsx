@@ -32,7 +32,7 @@ export default function ReportPage() {
                   label="Income"
                   value={formatINR(r.income.total)}
                   tone="text-emerald-700"
-                  hint={`${r.income.payments} verified payment(s)`}
+                  hint={`${r.income.payments} paid payment(s)`}
                 />
                 <Stat label="Expenses" value={formatINR(r.expenses.total)} tone="text-red-600" />
                 <Stat

@@ -5,14 +5,18 @@ import { fetchBlob } from '../lib/api';
 export function useBlobUrl(fileKey) {
   const [state, setState] = useState({ url: null, type: null, error: false });
   useEffect(() => {
-    if (!fileKey) return undefined;
+    if (!fileKey) {
+      setState({ url: null, type: null, error: false });
+      return undefined;
+    }
     let objectUrl;
     let cancelled = false;
+    setState({ url: null, type: null, error: false });
     fetchBlob(fileKey)
       .then((blob) => {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
-        setState({ url: objectUrl, type: blob.type, error: false });
+        setState({ url: objectUrl, type: blob.type || '', error: false });
       })
       .catch(() => !cancelled && setState({ url: null, type: null, error: true }));
     return () => {
